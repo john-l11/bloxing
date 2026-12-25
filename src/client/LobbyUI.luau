@@ -4,6 +4,7 @@
 -- the friendly match list and the shop.
 
 local GuiService = game:GetService("GuiService")
+local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local SocialService = game:GetService("SocialService")
@@ -11,6 +12,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Boxers = require(Shared:WaitForChild("Boxers"))
+local Config = require(Shared:WaitForChild("Config"))
 local Types = require(Shared:WaitForChild("Types"))
 
 local UI = require(script.Parent:WaitForChild("UI"))
@@ -18,6 +20,8 @@ local UI = require(script.Parent:WaitForChild("UI"))
 local LobbyUI = {}
 
 local player = Players.LocalPlayer
+
+local ROBUX = utf8.char(0xE002)
 
 local function button(props: { [string]: any }): TextButton
 	local object = UI.new("TextButton", {
@@ -331,7 +335,15 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 	end
 
 	-- Shop
-	local shop = panel("shop", "BOXER SHOP", Vector2.new(1010, 520))
+	local shop = panel("shop", "BOXER SHOP", Vector2.new(1010, 612))
+	UI.label({
+		Parent = shop,
+		Position = UDim2.fromOffset(270, 26),
+		Size = UDim2.fromOffset(600, 28),
+		TextSize = 16,
+		TextColor3 = UI.MUTED,
+		Text = "Try any boxer free in the training gym before you buy.",
+	})
 	local forSale = {}
 	for _, boxer in Boxers.list() do
 		if boxer.price > 0 then
@@ -428,6 +440,73 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 				confirming = boxer.id
 			end
 			fillShop()
+		end)
+	end
+
+	-- Coin packs, sold for Robux
+	local priceLoaders: { () -> () } = {}
+	for index, pack in Config.COIN_PACKS do
+		local card = UI.new("Frame", {
+			Name = "Coins" .. pack.coins,
+			Parent = shop,
+			Position = UDim2.fromOffset(26 + (index - 1) * 324, 506),
+			Size = UDim2.fromOffset(310, 92),
+			BackgroundColor3 = UI.INK,
+		}, { UI.corner(10) })
+		UI.label({
+			Parent = card,
+			Position = UDim2.fromOffset(18, 16),
+			Size = UDim2.fromOffset(150, 34),
+			Font = UI.HEAD,
+			TextSize = 28,
+			TextColor3 = UI.GOLD,
+			Text = pack.coins .. " COINS",
+		})
+		UI.label({
+			Parent = card,
+			Position = UDim2.fromOffset(18, 52),
+			Size = UDim2.fromOffset(164, 20),
+			TextSize = 13,
+			TextColor3 = UI.MUTED,
+			Text = pack.note,
+		})
+		local buy = button({
+			Name = "BuyCoins",
+			Parent = card,
+			AnchorPoint = Vector2.new(1, 0.5),
+			Position = UDim2.new(1, -14, 0.5, 0),
+			Size = UDim2.fromOffset(116, 48),
+			BackgroundColor3 = UI.LINE,
+			TextSize = 14,
+			Text = "COMING SOON",
+		})
+		local onSale = false
+		local loading = false
+		table.insert(priceLoaders, function()
+			if pack.productId == 0 or onSale or loading then
+				return
+			end
+			loading = true
+			buy.Text = "..."
+			-- Asked for on the client, because Roblox can show each player a different price.
+			local ok, info = pcall(function()
+				return MarketplaceService:GetProductInfoAsync(pack.productId, Enum.InfoType.Product)
+			end)
+			loading = false
+			onSale = ok and info.IsForSale and info.PriceInRobux ~= nil
+			if onSale then
+				buy.Text = ROBUX .. " " .. info.PriceInRobux
+				buy.TextSize = 20
+				buy.BackgroundColor3 = UI.GREEN
+				buy.TextColor3 = UI.INK
+			else
+				buy.Text = "UNAVAILABLE"
+			end
+		end)
+		buy.Activated:Connect(function()
+			if onSale then
+				MarketplaceService:PromptProductPurchase(player, pack.productId)
+			end
 		end)
 	end
 
@@ -534,6 +613,9 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 			focus(inviteOutside)
 		else
 			fillShop()
+			for _, loadPrice in priceLoaders do
+				task.spawn(loadPrice)
+			end
 			focus(buyButtons[forSale[1].id])
 		end
 		panels[name].Visible = true

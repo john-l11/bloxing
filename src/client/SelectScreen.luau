@@ -250,12 +250,17 @@ function SelectScreen.new(parent: Instance, onPick: (string) -> (), onBack: () -
 		TextXAlignment = Enum.TextXAlignment.Center,
 	})
 
+	local training = false
 	local function owns(id: string): boolean
 		return player:GetAttribute("Owns_" .. id) == true
 	end
+	-- Every boxer is free to try in training.
+	local function canUse(id: string): boolean
+		return training or owns(id)
+	end
 
 	confirm.Activated:Connect(function()
-		if owns(selected) then
+		if canUse(selected) then
 			onPick(selected)
 		end
 	end)
@@ -280,7 +285,13 @@ function SelectScreen.new(parent: Instance, onPick: (string) -> (), onBack: () -
 
 	function screen.update(snap: Types.Snapshot?)
 		local visible = snap ~= nil and snap.phase == "select"
+		training = snap ~= nil and snap.mode == "training"
 		if visible and not gui.Enabled then
+			-- A boxer tried in training may still be locked everywhere else.
+			if not canUse(selected) then
+				selected = list[1].id
+				highlight()
+			end
 			gui.Enabled = true
 			if UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
 				GuiService.SelectedObject = cards[selected].button
@@ -295,15 +306,19 @@ function SelectScreen.new(parent: Instance, onPick: (string) -> (), onBack: () -
 
 		for id, card in cards do
 			local owned = owns(id)
+			local usable = canUse(id)
 			local boxer = Boxers.get(id) :: Boxers.Boxer
 			card.tag.Visible = snap.picked == id or not owned
-			card.tag.Text = if owned then "LOCKED IN" else boxer.price .. " COINS"
+			card.tag.Text = if snap.picked == id
+				then "LOCKED IN"
+				elseif training then "FREE TO TRY"
+				else boxer.price .. " COINS"
 			card.tag.BackgroundColor3 = if owned then UI.GOLD else UI.INK
 			card.tag.TextColor3 = if owned then UI.INK else UI.GOLD
-			card.viewport.ImageTransparency = if owned then 0 else 0.55
+			card.viewport.ImageTransparency = if usable then 0 else 0.55
 		end
 
-		local usable = owns(selected)
+		local usable = canUse(selected)
 		confirm.BackgroundTransparency = if usable then 0 else 0.6
 		confirm.TextTransparency = if usable then 0 else 0.3
 		local solo = snap.players < 2
@@ -321,7 +336,7 @@ function SelectScreen.new(parent: Instance, onPick: (string) -> (), onBack: () -
 
 		if solo then
 			status.Text = if snap.mode == "training"
-				then "Practice against a dummy, with live frame data."
+				then "Every boxer is free to try here. Practice against a dummy, with live frame data."
 				else "One round. Drop them, or land more punches before the bell."
 		else
 			status.Text = (if snap.waiting

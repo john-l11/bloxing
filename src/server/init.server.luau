@@ -2,6 +2,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Director = require(script:WaitForChild("Director"))
 local Profiles = require(script:WaitForChild("Profiles"))
+local Purchases = require(script:WaitForChild("Purchases"))
 
 local folder = Instance.new("Folder")
 folder.Name = "Remotes"
@@ -26,4 +27,5 @@ end
 folder.Parent = ReplicatedStorage
 
 Profiles.start()
+Purchases.start(remotes.Notice)
 Director.start(remotes)

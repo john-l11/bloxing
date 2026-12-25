@@ -166,7 +166,10 @@ local function startMatch(mode: string, players: { Player })
 		players = players,
 		origin = slot.origin,
 		aiId = slot.aiId,
-		owns = Profiles.owns,
+		-- Training is where players try boxers before buying them.
+		canUse = function(player: Player, boxerId: string): boolean
+			return mode == "training" or Profiles.owns(player, boxerId)
+		end,
 		onResult = function(winnerId: number, draw: boolean)
 			return pay(mode, match.players, winnerId, draw)
 		end,

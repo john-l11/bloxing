@@ -47,7 +47,7 @@ export type Options = {
 	players: { Player },
 	origin: Vector3,
 	aiId: number, -- Unique per ring. Clients find fighters by id.
-	owns: (Player, string) -> boolean,
+	canUse: (Player, string) -> boolean,
 	-- Pays out and returns what each player earned.
 	onResult: (winnerId: number, draw: boolean) -> { [number]: number },
 	onClosed: (notice: string?) -> (),
@@ -560,7 +560,7 @@ function MatchService:clearAttack(fighter: Combat.Fighter)
 end
 
 function MatchService:onSelect(player: Player, boxerId: string)
-	if self.phase ~= "select" or not Boxers.get(boxerId) or not self.options.owns(player, boxerId) then
+	if self.phase ~= "select" or not Boxers.get(boxerId) or not self.options.canUse(player, boxerId) then
 		return
 	end
 	self.picks[player.UserId] = boxerId
