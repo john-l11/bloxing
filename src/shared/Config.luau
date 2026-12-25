@@ -12,6 +12,11 @@ local Config = {
 	COUNTER_BONUS_STUN = 6,
 	REACH_PAD = 2,
 	BLOCK_SPEED = 0.38,
+	-- Main stamina per second, once a boxer has gone this long without punching, stepping or being hit.
+	STAMINA_REGEN = 8,
+	STAMINA_REST_SECONDS = 1.2,
+	-- Holding a guard recovers slower than standing free.
+	STAMINA_BLOCK_REGEN = 0.5,
 	RING_LIMIT = 16.6,
 	SNAPSHOT_DT = 1 / 20,
 	EXCHANGE_TIME = 1.15,

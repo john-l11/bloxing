@@ -29,7 +29,11 @@ export type Fighter = {
 	displayName: string,
 	boxer: Boxer,
 	isAI: boolean,
+	-- Main stamina recovers over time, up to greyStamina.
 	stamina: number,
+	greyStamina: number,
+	-- Frames until main stamina starts recovering.
+	restFrames: number,
 	hitsLanded: number,
 	hitsTaken: number,
 	state: string,
@@ -39,7 +43,8 @@ export type Fighter = {
 	didHit: boolean,
 	stunFrames: number,
 	invuln: number,
-	gassedSelf: boolean,
+	-- Took a clean hit with main stamina already empty.
+	floored: boolean,
 	serial: number,
 	stepDir: Vector3,
 	dashLeft: number,
@@ -49,6 +54,8 @@ export type Fighter = {
 	-- AI only: the last enemy move it reacted to, and whether it chose to block it.
 	readSerial: number,
 	readBlock: boolean,
+	-- AI only: backing off to recover stamina.
+	resting: boolean,
 	-- Set by a clean hit, and cleared when the punch ends or is cancelled.
 	canCancel: boolean,
 }
@@ -121,6 +128,8 @@ function Combat.newFighter(model: Model, boxer: Boxer, userId: number, displayNa
 		boxer = boxer,
 		isAI = isAI,
 		stamina = boxer.maxStamina,
+		greyStamina = boxer.maxStamina,
+		restFrames = 0,
 		hitsLanded = 0,
 		hitsTaken = 0,
 		state = "idle",
@@ -130,7 +139,7 @@ function Combat.newFighter(model: Model, boxer: Boxer, userId: number, displayNa
 		didHit = false,
 		stunFrames = 0,
 		invuln = 0,
-		gassedSelf = false,
+		floored = false,
 		serial = 0,
 		stepDir = Vector3.zero,
 		dashLeft = 0,
@@ -139,6 +148,7 @@ function Combat.newFighter(model: Model, boxer: Boxer, userId: number, displayNa
 		nextThink = 0.4,
 		readSerial = -1,
 		readBlock = false,
+		resting = false,
 		canCancel = false,
 	}
 end
@@ -154,13 +164,31 @@ function Combat.forceIdle(fighter: Fighter)
 	fighter.canCancel = false
 end
 
+local REST_FRAMES = math.floor(Config.STAMINA_REST_SECONDS / Config.FRAME + 0.5)
+
+local function spend(fighter: Fighter, amount: number)
+	fighter.stamina = math.max(0, fighter.stamina - amount)
+	fighter.restFrames = REST_FRAMES
+end
+
+local function recover(fighter: Fighter)
+	if fighter.restFrames > 0 then
+		fighter.restFrames = fighter.restFrames - 1
+		return
+	end
+	local rate = Config.STAMINA_REGEN * Config.FRAME
+	if fighter.state == "block" then
+		rate = rate * Config.STAMINA_BLOCK_REGEN
+	end
+	fighter.stamina = math.min(fighter.greyStamina, fighter.stamina + rate)
+end
+
 function Combat.startMove(fighter: Fighter, moveId: string, stepDir: Vector3)
 	local move = fighter.boxer.moves[moveId]
 	if not move then
 		return
 	end
-	fighter.stamina = math.max(0, fighter.stamina - move.staminaCost)
-	fighter.gassedSelf = fighter.stamina <= 0
+	spend(fighter, move.staminaCost)
 	fighter.move = move
 	fighter.moveId = moveId
 	fighter.serial = fighter.serial + 1
@@ -193,6 +221,8 @@ function Combat.advance(fighter: Fighter, input: Input): boolean
 	if state == "down" or state == "getup" then
 		return false
 	end
+
+	recover(fighter)
 
 	-- Stun and recovery last exactly their listed frames. The frame they end on can start a new action.
 	if state == "hitstun" or state == "blockstun" then
@@ -304,8 +334,11 @@ function Combat.resolve(attacker: Fighter, defender: Fighter): HitEvent
 	local advantage = stun - Combat.framesLeft(attacker)
 	attacker.didHit = true
 
-	defender.stamina = math.max(0, defender.stamina - damage)
-	defender.gassedSelf = false
+	-- Running out is survivable. The next clean hit is not. A guard still saves you.
+	if not blocking and defender.stamina <= 0 then
+		defender.floored = true
+	end
+	spend(defender, damage)
 	if not blocking and damage > 0 then
 		attacker.hitsLanded = attacker.hitsLanded + 1
 		defender.hitsTaken = defender.hitsTaken + 1
@@ -346,13 +379,7 @@ function Combat.applyStuns(fighters: { Fighter })
 end
 
 function Combat.shouldDrop(fighter: Fighter): boolean
-	if fighter.stamina > 0 or fighter.state == "down" or fighter.state == "getup" then
-		return false
-	end
-	if fighter.gassedSelf and Combat.busy(fighter) then
-		return false
-	end
-	return true
+	return fighter.floored and fighter.state ~= "down" and fighter.state ~= "getup"
 end
 
 function Combat.drop(fighter: Fighter)
@@ -363,14 +390,21 @@ function Combat.drop(fighter: Fighter)
 	fighter.didHit = false
 	fighter.pendingStun = nil
 	fighter.dashLeft = 0
-	fighter.gassedSelf = false
+	fighter.floored = false
 	fighter.stamina = 0
 	fighter.humanoid.PlatformStand = true
 	fighter.root.AssemblyLinearVelocity = Vector3.zero
 end
 
+function Combat.canGetUp(fighter: Fighter): boolean
+	return fighter.greyStamina > fighter.boxer.getUpLoss
+end
+
+-- Getting up costs grey stamina, and refills main stamina to what is left of it.
 function Combat.getUp(fighter: Fighter)
-	fighter.stamina = fighter.boxer.getUpStamina
+	fighter.greyStamina = math.max(1, fighter.greyStamina - fighter.boxer.getUpLoss)
+	fighter.stamina = fighter.greyStamina
+	fighter.restFrames = 0
 	fighter.knockdowns = fighter.knockdowns + 1
 	fighter.invuln = math.floor(Config.INVULN_SECONDS / Config.FRAME)
 	fighter.humanoid.PlatformStand = false

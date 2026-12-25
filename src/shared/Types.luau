@@ -5,6 +5,8 @@ export type FighterSnap = {
 	name: string,
 	boxerId: string,
 	stamina: number,
+	-- What main stamina can recover to. Drops with every get-up.
+	greyStamina: number,
 	maxStamina: number,
 	hitsLanded: number,
 	hitsTaken: number,

@@ -291,6 +291,7 @@ function MatchService:snapFighter(fighter: Combat.Fighter): FighterSnap
 		name = fighter.displayName,
 		boxerId = fighter.boxer.id,
 		stamina = fighter.stamina,
+		greyStamina = fighter.greyStamina,
 		maxStamina = fighter.boxer.maxStamina,
 		hitsLanded = fighter.hitsLanded,
 		hitsTaken = fighter.hitsTaken,
@@ -691,6 +692,8 @@ function MatchService:decide()
 		self:finish(a, "Time's up — more hits landed", false)
 	elseif b.hitsLanded > a.hitsLanded then
 		self:finish(b, "Time's up — more hits landed", false)
+	elseif a.greyStamina ~= b.greyStamina then
+		self:finish(if a.greyStamina > b.greyStamina then a else b, "Time's up — even hits, more grey stamina left", false)
 	elseif a.stamina > b.stamina then
 		self:finish(a, "Time's up — even hits, more stamina left", false)
 	elseif b.stamina > a.stamina then
@@ -711,6 +714,12 @@ function MatchService:beginDown(fighter: Combat.Fighter)
 		end
 	end
 	Combat.drop(fighter)
+	if not Combat.canGetUp(fighter) then
+		fighter.greyStamina = 0
+		fighter.knockdowns = fighter.knockdowns + 1
+		self:finish(self:other(fighter), "Knockout — nothing left to get up with", false)
+		return
+	end
 	local half = fighter.boxer.getUpWindow
 	local span = math.max(0.05, 1 - (half + 0.08) * 2)
 	local center = (half + 0.08) + math.random() * span
@@ -787,7 +796,7 @@ function MatchService:restoreTraining()
 			end
 		end
 		fighter.stamina = math.max(1, fighter.stamina)
-		fighter.gassedSelf = false
+		fighter.floored = false
 	end
 end
 
@@ -905,14 +914,12 @@ function MatchService:stepFrame(): boolean
 		local kept = false
 		for _, fighter in dropping do
 			if fighter.userId == self.lastAttackerId then
-				fighter.stamina = 1
-				fighter.gassedSelf = false
+				fighter.floored = false
 				kept = true
 			end
 		end
 		if not kept then
-			dropping[1].stamina = 1
-			dropping[1].gassedSelf = false
+			dropping[1].floored = false
 		end
 	end
 	for _, fighter in self.fighters do

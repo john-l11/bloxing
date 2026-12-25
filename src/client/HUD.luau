@@ -17,6 +17,7 @@ type Side = {
 	name: TextLabel,
 	detail: TextLabel,
 	fill: Frame,
+	grey: Frame,
 	ghost: Frame,
 	ghostValue: number,
 	flip: boolean,
@@ -63,6 +64,7 @@ local function buildSide(parent: Instance, flip: boolean): Side
 			BackgroundColor3 = color,
 		}, { UI.corner(5) })
 	end
+	local grey = layer(Color3.fromRGB(126, 124, 132))
 	local ghost = layer(UI.CREAM)
 	local fill = layer(UI.RED)
 	local detail = UI.label({
@@ -73,7 +75,7 @@ local function buildSide(parent: Instance, flip: boolean): Side
 		TextXAlignment = align,
 		TextStrokeTransparency = 0.7,
 	})
-	return { frame = frame, name = name, detail = detail, fill = fill, ghost = ghost, ghostValue = 1, flip = flip }
+	return { frame = frame, name = name, detail = detail, fill = fill, grey = grey, ghost = ghost, ghostValue = 1, flip = flip }
 end
 
 local function updateSide(side: Side, fighter: Types.FighterSnap?, dt: number)
@@ -87,6 +89,8 @@ local function updateSide(side: Side, fighter: Types.FighterSnap?, dt: number)
 	-- The pale bar trails behind to show what the last hit cost.
 	side.ghostValue = if side.ghostValue < ratio then ratio else math.max(ratio, side.ghostValue - dt * 0.45)
 	side.fill.Size = UDim2.fromScale(ratio, 1)
+	-- Grey shows how far the main bar can recover.
+	side.grey.Size = UDim2.fromScale(math.clamp(fighter.greyStamina / fighter.maxStamina, 0, 1), 1)
 	side.ghost.Size = UDim2.fromScale(side.ghostValue, 1)
 	if boxer then
 		side.fill.BackgroundColor3 = boxer.color:Lerp(Color3.new(1, 1, 1), 0.28)
@@ -96,7 +100,9 @@ local function updateSide(side: Side, fighter: Types.FighterSnap?, dt: number)
 	if fighter.knockdowns > 0 then
 		detail = detail .. "   Times down " .. fighter.knockdowns
 	end
-	side.detail.Text = detail
+	local empty = fighter.stamina <= 0 and fighter.state ~= "down"
+	side.detail.Text = if empty then "EMPTY   Next clean hit is a knockdown" else detail
+	side.detail.TextColor3 = if empty then UI.RED:Lerp(UI.CREAM, 0.35) else UI.CREAM
 end
 
 function HUD.new(parent: Instance, act: (string, any) -> ())
@@ -335,13 +341,16 @@ function HUD.new(parent: Instance, act: (string, any) -> ())
 		local function fill(row: { TextLabel }, leftText: string, label: string, rightText: string)
 			row[1].Text, row[2].Text, row[3].Text = leftText, label, rightText
 		end
+		local function stamina(fighter: Types.FighterSnap?): string
+			return if fighter then math.floor(fighter.stamina) .. " / " .. math.floor(fighter.greyStamina) else ""
+		end
 		fill(nameRow, if a then a.name else "", "vs", if b then b.name else "")
 		fill(hitsRow, if a then tostring(a.hitsLanded) else "", "Hits landed", if b then tostring(b.hitsLanded) else "")
 		fill(
 			staminaRow,
-			if a then tostring(math.floor(a.stamina)) else "",
-			"Stamina left",
-			if b then tostring(math.floor(b.stamina)) else ""
+			stamina(a),
+			"Stamina / grey left",
+			stamina(b)
 		)
 	end
 

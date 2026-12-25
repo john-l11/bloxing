@@ -25,9 +25,16 @@ function FighterAI.decide(ai: Combat.Fighter, target: Combat.Fighter, dt: number
 	local reach = ai.boxer.reach + 2
 	local preferred = ai.boxer.reach * ai.boxer.preferred + 1.2
 
+	-- Out of breath: back off and guard until there is enough stamina to fight again.
+	if ai.stamina < ai.greyStamina * 0.15 then
+		ai.resting = true
+	elseif ai.stamina > ai.greyStamina * 0.35 then
+		ai.resting = false
+	end
+
 	-- Decide once per incoming punch, then hold the guard until it has landed or missed.
 	local incoming = (target.state == "windup" or target.state == "active") and target.move ~= nil
-	local threat = incoming and target.move ~= nil and target.move.damage > 0 and target.move.startup >= 12
+	local threat = incoming and target.move ~= nil and target.move.damage > 0 and (ai.resting or target.move.startup >= 12)
 	local inDanger = dist <= target.boxer.reach + 2.4
 	if threat and inDanger and (ai.state == "idle" or ai.state == "block") then
 		if ai.readSerial ~= target.serial then
@@ -46,6 +53,10 @@ function FighterAI.decide(ai: Combat.Fighter, target: Combat.Fighter, dt: number
 	-- Only counts while free to act. Otherwise the delay runs out mid-punch and there is no gap to answer in.
 	if ai.state == "idle" or ai.state == "block" then
 		ai.nextThink = ai.nextThink - dt
+	end
+
+	if ai.resting and not (punish and ai.stamina > ai.greyStamina * 0.1) then
+		return input
 	end
 
 	if punish or (ai.state == "idle" and ai.nextThink <= 0 and dist <= reach + 0.4) then
@@ -90,6 +101,9 @@ function FighterAI.moveDirection(ai: Combat.Fighter, target: Combat.Fighter): Ve
 	local side = toward:Cross(Vector3.yAxis)
 	local orbit = side * math.sin(os.clock() * 1.4) * 0.45
 
+	if ai.resting then
+		return if dist < ai.boxer.reach + 5 then (-toward + orbit).Unit else Vector3.zero
+	end
 	if dist > preferred + 1.15 then
 		return (toward + orbit).Unit
 	end
