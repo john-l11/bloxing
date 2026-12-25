@@ -15,6 +15,8 @@ local Config = {
 	RING_LIMIT = 16.6,
 	SNAPSHOT_DT = 1 / 20,
 	EXCHANGE_TIME = 1.15,
+	-- How far into a wind-up the CPU has to be shown before it can counter it.
+	AI_REACTION_FRAMES = 12,
 }
 
 return Config

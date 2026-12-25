@@ -56,6 +56,7 @@ export type Snapshot = {
 	message: string,
 	you: FighterSnap?,
 	opponent: FighterSnap?,
+	fighters: { FighterSnap },
 	picked: string,
 	waiting: boolean,
 	opponentReady: boolean,

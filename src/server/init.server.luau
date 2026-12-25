@@ -1,5 +1,6 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local Arena = require(script:WaitForChild("Arena"))
 local Ring = require(script:WaitForChild("Ring"))
 local MatchService = require(script:WaitForChild("MatchService"))
 
@@ -14,6 +15,7 @@ local function remote(name: string): RemoteEvent
 	return event
 end
 
+Arena.build()
 Ring.build()
 
 local match = MatchService.new({

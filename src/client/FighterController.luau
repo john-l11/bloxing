@@ -18,7 +18,10 @@ local lastSerial = -1
 local dashLeft = 0
 local dashDir = Vector3.zero
 local dashSpeed = 0
-local predicting = false
+-- A step played early on this client. Its server confirmation must not play it again.
+local predictedUntil = 0
+local shakeAmount = 0
+local orbiting = false
 
 local function modelByUserId(userId: number): Model?
 	for _, child in workspace:GetChildren() do
@@ -86,7 +89,7 @@ function FighterController.predictStep(dir: Vector3)
 	dashDir = flat.Unit
 	dashLeft = boxer.stepDistance
 	dashSpeed = boxer.stepDistance / duration
-	predicting = true
+	predictedUntil = os.clock() + 0.6
 end
 
 function FighterController.update(dt: number, snap: Snapshot?)
@@ -97,10 +100,15 @@ function FighterController.update(dt: number, snap: Snapshot?)
 		return
 	end
 	humanoid:SetStateEnabled(Enum.HumanoidStateType.Jumping, false)
-	humanoid.AutoRotate = false
 
 	local fighting = snap and (snap.phase == "intro" or snap.phase == "fight" or snap.phase == "getup" or snap.phase == "end" or snap.phase == "starting")
-	if not fighting or not snap or not snap.you then
+	local boxing = fighting and snap ~= nil and snap.you ~= nil
+	humanoid.AutoRotate = not boxing
+	if not boxing or not snap or not snap.you then
+		-- Move serials restart at 0 each match.
+		lastSerial = -1
+		dashLeft = 0
+		predictedUntil = 0
 		return
 	end
 
@@ -117,8 +125,8 @@ function FighterController.update(dt: number, snap: Snapshot?)
 	end
 	if you.moveId == "step" and you.serial ~= lastSerial then
 		lastSerial = you.serial
-		if predicting then
-			predicting = false
+		if os.clock() < predictedUntil then
+			predictedUntil = 0
 		else
 			local boxer = Boxers.get(you.boxerId)
 			if boxer then
@@ -131,8 +139,6 @@ function FighterController.update(dt: number, snap: Snapshot?)
 				end
 			end
 		end
-	elseif you.moveId ~= "step" then
-		predicting = false
 	end
 
 	if dashLeft > 0 then
@@ -154,10 +160,15 @@ function FighterController.update(dt: number, snap: Snapshot?)
 	if flat.Magnitude > 0.05 and snap.phase ~= "end" and you.state ~= "down" and you.state ~= "getup" then
 		root.CFrame = CFrame.lookAt(root.Position, root.Position + flat)
 	end
-
 end
 
-function FighterController.camera(snap: Snapshot?)
+function FighterController.shake(event: Types.ExchangeSnap)
+	if event.attackerId == player.UserId or event.defenderId == player.UserId then
+		shakeAmount = math.min(0.6, shakeAmount + event.damage * (if event.blocked then 0.01 else 0.018))
+	end
+end
+
+function FighterController.camera(snap: Snapshot?, dt: number)
 	local current = workspace.CurrentCamera
 	if not current then
 		return
@@ -165,10 +176,22 @@ function FighterController.camera(snap: Snapshot?)
 	local character = player.Character
 	local root = rootOf(character)
 	local fighting = snap and root and (snap.phase == "intro" or snap.phase == "fight" or snap.phase == "getup" or snap.phase == "end" or snap.phase == "starting")
-	if not fighting or not snap or not root then
-		current.CameraType = Enum.CameraType.Custom
+	if snap and snap.phase == "select" then
+		-- Slow lap of the ring behind the select screen.
+		orbiting = true
+		local angle = os.clock() * 0.08
+		current.CameraType = Enum.CameraType.Scriptable
+		current.CFrame = CFrame.lookAt(Vector3.new(math.sin(angle) * 29, 13, math.cos(angle) * 29), Vector3.new(0, 4, 0))
 		return
 	end
+	if not fighting or not snap or not root then
+		if orbiting then
+			orbiting = false
+			current.CameraType = Enum.CameraType.Custom
+		end
+		return
+	end
+	orbiting = true
 	local opponent = if snap.opponent then modelByUserId(snap.opponent.userId) else nil
 	local oppRoot = rootOf(opponent)
 	local focus = if oppRoot then oppRoot.Position else root.Position + root.CFrame.LookVector * 8
@@ -179,8 +202,12 @@ function FighterController.camera(snap: Snapshot?)
 	else
 		back = back.Unit
 	end
-	local camPos = root.Position + back * 13 + Vector3.new(0, 5.6, 0)
-	current.CFrame = CFrame.lookAt(camPos, focus + Vector3.new(0, 1.6, 0))
+	-- Over the right shoulder, so your own boxer never hides the other one.
+	local right = Vector3.yAxis:Cross(back)
+	local camPos = root.Position + back * 12 + right * 5 + Vector3.new(0, 5.6, 0)
+	shakeAmount = shakeAmount * math.exp(-9 * dt)
+	local jolt = Vector3.new(math.random() - 0.5, math.random() - 0.5, math.random() - 0.5) * shakeAmount
+	current.CFrame = CFrame.lookAt(camPos + jolt, focus + Vector3.new(0, 1.6, 0) + jolt)
 end
 
 return FighterController

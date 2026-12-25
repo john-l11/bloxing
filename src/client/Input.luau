@@ -1,9 +1,8 @@
 --!strict
 
-local ContextActionService = game:GetService("ContextActionService")
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
 
 local Input = {}
 
@@ -12,26 +11,44 @@ type Remotes = {
 	GetUpPress: RemoteEvent,
 }
 
-local ATTACK_BY_KEY: { [Enum.KeyCode]: string } = {
-	[Enum.KeyCode.J] = "jab",
-	[Enum.KeyCode.K] = "cross",
-	[Enum.KeyCode.F] = "hook",
-	[Enum.KeyCode.Q] = "step",
-	[Enum.KeyCode.ButtonR2] = "jab",
-	[Enum.KeyCode.ButtonR1] = "cross",
-	[Enum.KeyCode.ButtonX] = "hook",
-	[Enum.KeyCode.ButtonB] = "step",
+local ATTACKS: { [string]: { Enum.KeyCode } } = {
+	jab = { Enum.KeyCode.J, Enum.KeyCode.MouseLeftButton, Enum.KeyCode.ButtonR2 },
+	cross = { Enum.KeyCode.K, Enum.KeyCode.MouseRightButton, Enum.KeyCode.ButtonR1 },
+	hook = { Enum.KeyCode.F, Enum.KeyCode.ButtonX },
+	step = { Enum.KeyCode.Q, Enum.KeyCode.ButtonB },
 }
+local BLOCK_KEYS = { Enum.KeyCode.LeftShift, Enum.KeyCode.RightShift, Enum.KeyCode.ButtonL1 }
+local GETUP_KEYS = { Enum.KeyCode.Space, Enum.KeyCode.ButtonA }
 
-local ATTACK_BY_TYPE: { [Enum.UserInputType]: string } = {
-	[Enum.UserInputType.MouseButton1] = "jab",
-	[Enum.UserInputType.MouseButton2] = "cross",
-}
+local function context(name: string, parent: Instance): InputContext
+	local object = Instance.new("InputContext")
+	object.Name = name
+	-- Above the default player scripts, so punches and get-ups never also jump or turn the camera.
+	object.Priority = 2000
+	object.Sink = true
+	object.Enabled = false
+	object.Parent = parent
+	return object
+end
 
-local function blocking(): boolean
-	return UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
-		or UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
-		or UserInputService:IsKeyDown(Enum.KeyCode.ButtonL1)
+local function action(parent: InputContext, name: string, keys: { Enum.KeyCode }, button: GuiButton?): InputAction
+	local object = Instance.new("InputAction")
+	object.Name = name
+	object.Type = Enum.InputActionType.Bool
+	for _, key in keys do
+		local binding = Instance.new("InputBinding")
+		binding.Name = key.Name
+		binding.KeyCode = key
+		binding.Parent = object
+	end
+	if button then
+		local binding = Instance.new("InputBinding")
+		binding.Name = "Touch"
+		binding.UIButton = button
+		binding.Parent = object
+	end
+	object.Parent = parent
+	return object
 end
 
 local function stepDirection(): (number, number)
@@ -50,60 +67,67 @@ local function stepDirection(): (number, number)
 	return 0, -1
 end
 
-function Input.start(remotes: Remotes, inFight: () -> boolean, inGetUp: () -> boolean, onStep: (Vector3) -> ())
-	ContextActionService:BindAction("BloxingNoJump", function()
-		return Enum.ContextActionResult.Sink
-	end, false, Enum.KeyCode.Space)
+function Input.start(
+	remotes: Remotes,
+	buttons: { [string]: GuiButton },
+	inFight: () -> boolean,
+	inGetUp: () -> boolean,
+	onStep: (Vector3) -> ()
+)
+	local folder = Instance.new("Folder")
+	folder.Name = "Inputs"
+	folder.Parent = ReplicatedStorage
+
+	local fight = context("FightContext", folder)
+	local getUp = context("GetUpContext", folder)
+	local block = action(fight, "block", BLOCK_KEYS, buttons.block)
+	-- Does nothing on purpose: binding the jump keys here stops them reaching the default controls.
+	action(fight, "noJump", GETUP_KEYS, nil)
 
 	local function send(attack: string?)
 		local stepX, stepZ = stepDirection()
 		remotes.CombatInput:FireServer({
 			attack = attack,
-			block = blocking(),
+			block = block:GetState() == true,
 			stepX = stepX,
 			stepZ = stepZ,
 		})
 	end
 
-	local function tryGetUp()
-		if inGetUp() then
-			remotes.GetUpPress:FireServer()
-		end
-	end
-
-	UserInputService.InputBegan:Connect(function(input, processed)
-		if input.KeyCode == Enum.KeyCode.Space or input.KeyCode == Enum.KeyCode.ButtonA then
-			tryGetUp()
-		end
-		if input.KeyCode == Enum.KeyCode.LeftShift or input.KeyCode == Enum.KeyCode.RightShift or input.KeyCode == Enum.KeyCode.ButtonL1 then
-			if inFight() then
-				send(nil)
+	for name, keys in ATTACKS do
+		action(fight, name, keys, buttons[name]).Pressed:Connect(function()
+			if not inFight() then
+				return
 			end
-		end
-		if processed then
-			return
-		end
-		local attack = ATTACK_BY_KEY[input.KeyCode] or ATTACK_BY_TYPE[input.UserInputType]
-		if attack and inFight() then
-			local stepX, stepZ = stepDirection()
-			if attack == "step" then
+			if name == "step" then
+				local stepX, stepZ = stepDirection()
 				onStep(Vector3.new(stepX, 0, stepZ))
 			end
-			send(attack)
+			send(name)
+		end)
+	end
+	block.StateChanged:Connect(function()
+		if inFight() then
+			send(nil)
 		end
 	end)
-
-	UserInputService.InputEnded:Connect(function(input)
-		if input.KeyCode == Enum.KeyCode.LeftShift or input.KeyCode == Enum.KeyCode.RightShift or input.KeyCode == Enum.KeyCode.ButtonL1 then
-			if inFight() then
-				send(nil)
-			end
+	action(getUp, "getUp", GETUP_KEYS, buttons.getUp).Pressed:Connect(function()
+		if inGetUp() then
+			remotes.GetUpPress:FireServer()
 		end
 	end)
 
 	local acc = 0
 	RunService.Heartbeat:Connect(function(dt)
-		if not inFight() then
+		local fighting = inFight()
+		local down = inGetUp()
+		if fight.Enabled ~= fighting then
+			fight.Enabled = fighting
+		end
+		if getUp.Enabled ~= down then
+			getUp.Enabled = down
+		end
+		if not fighting then
 			return
 		end
 		acc = acc + dt

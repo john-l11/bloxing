@@ -26,20 +26,6 @@ function Ring.build(): Folder
 		existing:Destroy()
 	end
 
-	local lighting = game:GetService("Lighting")
-	lighting.ClockTime = 16
-	lighting.Brightness = 2
-	lighting.Ambient = Color3.fromRGB(70, 64, 58)
-	lighting.OutdoorAmbient = Color3.fromRGB(150, 140, 126)
-	lighting.EnvironmentDiffuseScale = 0.4
-	lighting.EnvironmentSpecularScale = 0.3
-
-	local base = workspace:FindFirstChild("Baseplate")
-	if base and base:IsA("BasePart") then
-		base.Color = Color3.fromRGB(34, 40, 34)
-		base.Material = Enum.Material.Grass
-	end
-
 	local folder = Instance.new("Folder")
 	folder.Name = "Ring"
 	folder.Parent = workspace
@@ -49,7 +35,8 @@ function Ring.build(): Folder
 	local ropeRed = Color3.fromRGB(154, 36, 42)
 	local ropeWhite = Color3.fromRGB(236, 232, 224)
 	local post = Color3.fromRGB(232, 230, 226)
-	local pad = Color3.fromRGB(186, 48, 52)
+	-- Red and blue corners, with neutral corners between them.
+	local pads = { Color3.fromRGB(186, 48, 52), ropeWhite, Color3.fromRGB(44, 92, 176), ropeWhite }
 
 	part(folder, "Apron", Vector3.new(46, 1, 46), CFrame.new(0, 0.5, 0), apron, Enum.Material.WoodPlanks)
 	local floor = part(folder, "Canvas", Vector3.new(36, 1, 36), CFrame.new(0, 1, 0), canvas, Enum.Material.Fabric)
@@ -80,7 +67,7 @@ function Ring.build(): Folder
 			"Pad" .. index,
 			Vector3.new(1.6, 1.4, 1.6),
 			CFrame.new(cornerPos + Vector3.new(0, 2.4, 0)),
-			pad,
+			pads[index],
 			Enum.Material.Fabric
 		)
 	end
@@ -93,7 +80,7 @@ function Ring.build(): Folder
 		{ Vector3.new(-HALF, 0, 0), Vector3.new(0.28, 0.28, 36) },
 		{ Vector3.new(HALF, 0, 0), Vector3.new(0.28, 0.28, 36) },
 	}
-	for sideIndex, side in sides do
+	for _, side in sides do
 		for ropeIndex, height in ropeHeights do
 			local center = side[1] + Vector3.new(0, 1 + height, 0)
 			local rope = part(folder, "Rope", side[2], CFrame.new(center), ropeColors[ropeIndex], Enum.Material.Fabric)
@@ -125,7 +112,7 @@ function Ring.build(): Folder
 	lamp.CFrame = CFrame.lookAt(Vector3.new(0, 26, 0), Vector3.new(0, 0, 0))
 	lamp.Parent = folder
 	local spot = Instance.new("SpotLight")
-	spot.Brightness = 3.5
+	spot.Brightness = 1.6
 	spot.Range = 70
 	spot.Angle = 80
 	spot.Color = Color3.fromRGB(255, 236, 210)

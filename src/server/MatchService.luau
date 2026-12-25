@@ -63,7 +63,44 @@ local function flatLook(pos: Vector3, target: Vector3): CFrame
 	return CFrame.lookAt(pos, pos + flat)
 end
 
+local function addGloves(model: Model, color: Color3)
+	for _, handName in { "LeftHand", "RightHand" } do
+		local hand = model:FindFirstChild(handName)
+		if hand and hand:IsA("BasePart") then
+			local glove = Instance.new("Part")
+			glove.Name = "BoxerGlove"
+			glove.Shape = Enum.PartType.Ball
+			glove.Size = Vector3.one * 1.15
+			glove.Color = color
+			glove.Material = Enum.Material.SmoothPlastic
+			glove.CanCollide = false
+			glove.CanTouch = false
+			glove.CanQuery = false
+			glove.Massless = true
+			glove.CFrame = hand.CFrame
+			local weld = Instance.new("WeldConstraint")
+			weld.Part0 = hand
+			weld.Part1 = glove
+			weld.Parent = glove
+			glove.Parent = model
+		end
+	end
+end
+
+-- Removes everything prepare() adds. The AI is cloned from a prepared fighter, so it needs this too.
+local function strip(model: Model)
+	for _, descendant in model:GetDescendants() do
+		local name = descendant.Name
+		if name == "BoxerTint" or name == "BoxerName" or name == "BoxerGlove" then
+			descendant:Destroy()
+		end
+	end
+	model:SetAttribute("BoxerUserId", nil)
+	model:SetAttribute("BoxerId", nil)
+end
+
 local function prepare(model: Model, boxer: Boxers.Boxer, userId: number)
+	strip(model)
 	local humanoid = model:FindFirstChildOfClass("Humanoid")
 	local root = model:WaitForChild("HumanoidRootPart") :: BasePart
 	if humanoid then
@@ -80,22 +117,17 @@ local function prepare(model: Model, boxer: Boxers.Boxer, userId: number)
 	model:SetAttribute("BoxerUserId", userId)
 	model:SetAttribute("BoxerId", boxer.id)
 
-	local old = model:FindFirstChild("BoxerTint")
-	if old then
-		old:Destroy()
-	end
+	addGloves(model, boxer.color)
+
 	local highlight = Instance.new("Highlight")
 	highlight.Name = "BoxerTint"
 	highlight.FillColor = boxer.color
 	highlight.OutlineColor = boxer.color
-	highlight.FillTransparency = 0.62
+	highlight.FillTransparency = 0.85
+	highlight.DepthMode = Enum.HighlightDepthMode.Occluded
 	highlight.OutlineTransparency = 0.15
 	highlight.Parent = model
 
-	local oldName = model:FindFirstChild("BoxerName")
-	if oldName then
-		oldName:Destroy()
-	end
 	local bill = Instance.new("BillboardGui")
 	bill.Name = "BoxerName"
 	bill.Size = UDim2.fromOffset(160, 24)
@@ -145,7 +177,14 @@ local function waitForCharacter(player: Player): Model?
 	local conn = player.CharacterAdded:Connect(function(model)
 		found = model
 	end)
-	player:LoadCharacter()
+	-- Errors if the player leaves while loading.
+	local loaded = pcall(function()
+		player:LoadCharacterAsync()
+	end)
+	if not loaded or not player.Parent then
+		conn:Disconnect()
+		return nil
+	end
 	local waited = 0
 	while not found and waited < 8 do
 		waited = waited + task.wait(0.1)
@@ -292,6 +331,11 @@ function MatchService:build(player: Player): Snapshot
 		}
 	end
 
+	local fighters: { FighterSnap } = {}
+	for _, fighter in self.fighters do
+		table.insert(fighters, self:snapFighter(fighter))
+	end
+
 	local opponentReady = false
 	for _, other in Players:GetPlayers() do
 		if other ~= player and self.picks[other.UserId] ~= nil then
@@ -306,6 +350,7 @@ function MatchService:build(player: Player): Snapshot
 		message = if os.clock() <= self.messageUntil then self.message else "",
 		you = if you then self:snapFighter(you) else nil,
 		opponent = if opponent then self:snapFighter(opponent) else nil,
+		fighters = fighters,
 		picked = self.picks[player.UserId] or "",
 		waiting = self.phase == "select" and self.picks[player.UserId] ~= nil,
 		opponentReady = opponentReady,
@@ -331,7 +376,8 @@ function MatchService:finish(winner: Combat.Fighter?, reason: string, draw: bool
 	self.resultUntil = os.clock() + Config.RESULT_SECONDS
 	for _, fighter in self.fighters do
 		if fighter.humanoid.Parent then
-			fighter.humanoid.PlatformStand = false
+			-- A knocked out fighter stays on the canvas.
+			fighter.humanoid.PlatformStand = fighter.state == "down"
 			fighter.humanoid.WalkSpeed = 0
 		end
 	end
@@ -358,6 +404,9 @@ function MatchService:cleanup()
 		self:placeLobby(player)
 		local character = player.Character
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if character then
+			strip(character)
+		end
 		if humanoid then
 			humanoid.WalkSpeed = 16
 			humanoid.PlatformStand = false
@@ -439,10 +488,20 @@ function MatchService:start(humans: { Player }, solo: boolean)
 		end
 	end
 
-	if #spawned < 2 then
-		self.phase = "select"
-		self:broadcast()
+	-- Loading yields, so someone may have left since they were spawned.
+	local everyoneHere = true
+	for _, player in humans do
+		if not player.Parent then
+			everyoneHere = false
+		end
+	end
+	if #spawned < 2 or not everyoneHere then
+		self.fighters = spawned
+		self:cleanup()
 		return
+	end
+	for _, fighter in spawned do
+		self:clearAttack(fighter)
 	end
 
 	self.fighters = spawned
@@ -457,6 +516,13 @@ function MatchService:start(humans: { Player }, solo: boolean)
 	local names = spawned[1].displayName .. " vs " .. spawned[2].displayName
 	print("[Bloxing] " .. names)
 	self:broadcast()
+end
+
+function MatchService:clearAttack(fighter: Combat.Fighter)
+	local input = self.inputs[fighter.userId]
+	if input then
+		input.attack = nil
+	end
 end
 
 function MatchService:onSelect(player: Player, boxerId: string, mode: string)
@@ -508,7 +574,11 @@ function MatchService:onInput(player: Player, payload: any)
 	end
 	input.block = payload.block == true
 	if type(payload.stepX) == "number" and type(payload.stepZ) == "number" then
-		input.stepDir = Vector3.new(payload.stepX, 0, payload.stepZ)
+		local dir = Vector3.new(payload.stepX, 0, payload.stepZ)
+		-- NaN and infinity both fail this check.
+		if dir.Magnitude < 10 then
+			input.stepDir = dir
+		end
 	end
 	local attack = payload.attack
 	if attack == "jab" or attack == "cross" or attack == "hook" or attack == "step" then
@@ -521,7 +591,9 @@ function MatchService:onGetUp(player: Player)
 	if not getUp or getUp.resolved or getUp.userId ~= player.UserId then
 		return
 	end
-	local now = workspace:GetServerTimeNow()
+	-- Judge the press by when it was made: the message took about half a round trip to get here.
+	local delay = math.clamp(player:GetNetworkPing() / 2, 0, 0.2)
+	local now = workspace:GetServerTimeNow() - delay
 	if now < getUp.startTime then
 		return
 	end
@@ -583,6 +655,7 @@ end
 
 function MatchService:beginDown(fighter: Combat.Fighter)
 	for _, other in self.fighters do
+		self:clearAttack(other)
 		if other ~= fighter then
 			Combat.forceIdle(other)
 			if other.humanoid.Parent then
@@ -788,6 +861,16 @@ function MatchService:heartbeat(dt: number)
 			self:broadcast()
 		end
 		return
+	end
+
+	-- Resetting or losing your character forfeits, instead of freezing the fight until time runs out.
+	if self.phase == "intro" or self.phase == "fight" or self.phase == "getup" then
+		for _, fighter in self.fighters do
+			if not fighter.root:IsDescendantOf(workspace) or fighter.humanoid.Health <= 0 then
+				self:finish(self:other(fighter), "Walkover", false)
+				return
+			end
+		end
 	end
 
 	if self.phase == "intro" then

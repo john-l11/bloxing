@@ -46,6 +46,9 @@ export type Fighter = {
 	knockdowns: number,
 	pendingStun: Stun?,
 	nextThink: number,
+	-- AI only: the last enemy move it reacted to, and whether it chose to block it.
+	readSerial: number,
+	readBlock: boolean,
 }
 
 export type HitEvent = {
@@ -132,6 +135,8 @@ function Combat.newFighter(model: Model, boxer: Boxer, userId: number, displayNa
 		knockdowns = 0,
 		pendingStun = nil,
 		nextThink = 0.4,
+		readSerial = -1,
+		readBlock = false,
 	}
 end
 
