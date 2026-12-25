@@ -314,7 +314,7 @@ function Combat.resolve(attacker: Fighter, defender: Fighter): HitEvent
 	local damage: number
 	local stun: number
 	if blocking then
-		damage = move.chip
+		damage = if defender.boxer.sealedGuard then 0 else move.chip
 		stun = move.blockstun
 	else
 		damage = move.damage * defender.boxer.defense
@@ -325,7 +325,7 @@ function Combat.resolve(attacker: Fighter, defender: Fighter): HitEvent
 		end
 	end
 	local minimum = 1
-	if blocking and move.chip == 0 then
+	if blocking and damage == 0 then
 		minimum = 0
 	end
 	damage = math.max(minimum, math.floor(damage + 0.5))

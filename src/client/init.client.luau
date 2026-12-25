@@ -40,8 +40,8 @@ end
 
 local hud = HUD.new(playerGui, act)
 local lobby = LobbyUI.new(playerGui, act)
-local select = SelectScreen.new(playerGui, function(boxerId: string)
-	remotes.SelectBoxer:FireServer(boxerId)
+local select = SelectScreen.new(playerGui, function(boxerId: string, gloves: string, shoes: string)
+	remotes.SelectBoxer:FireServer(boxerId, gloves, shoes)
 end, function()
 	act("leave", nil)
 end)

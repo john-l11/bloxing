@@ -8,6 +8,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Boxers = require(Shared:WaitForChild("Boxers"))
+local Gear = require(Shared:WaitForChild("Gear"))
 local Types = require(Shared:WaitForChild("Types"))
 
 local FighterAnimator = require(script.Parent:WaitForChild("FighterAnimator"))
@@ -18,12 +19,24 @@ type Card = {
 	stroke: UIStroke,
 	tag: TextLabel,
 	viewport: ViewportFrame,
+	-- Rebuilt whenever the gear changes, so the numbers always include it.
+	stats: Frame,
+	preview: Model?,
+}
+
+type Chip = {
+	slot: string,
+	id: string, -- "" is the empty chip
+	button: TextButton,
+	stroke: UIStroke,
+	name: TextLabel,
+	effect: TextLabel,
 }
 
 local SelectScreen = {}
 
 local CARD_W = 292
-local CARD_H = 496
+local CARD_H = 438
 local CARD_GAP = 16
 
 local player = Players.LocalPlayer
@@ -32,9 +45,10 @@ local function signed(value: number): string
 	return if value >= 0 then "+" .. value else tostring(value)
 end
 
-local function moveTable(parent: Instance, y: number, boxer: Boxers.Boxer)
+-- Numbers changed by gear are gold.
+local function moveTable(parent: Instance, y: number, boxer: Boxers.Boxer, base: Boxers.Boxer)
 	local columns = { { 18, 60 }, { 74, 56 }, { 136, 64 }, { 206, 68 } }
-	local function row(rowY: number, cells: { string }, color: Color3, font: Enum.Font)
+	local function row(rowY: number, cells: { string }, color: Color3, font: Enum.Font, plain: { string }?)
 		for index, text in cells do
 			UI.label({
 				Parent = parent,
@@ -43,20 +57,17 @@ local function moveTable(parent: Instance, y: number, boxer: Boxers.Boxer)
 				Text = text,
 				TextSize = 13,
 				Font = font,
-				TextColor3 = color,
+				TextColor3 = if plain and plain[index] ~= text then UI.GOLD else color,
 				TextXAlignment = if index == 1 then Enum.TextXAlignment.Left else Enum.TextXAlignment.Right,
 			})
 		end
 	end
 	row(y, { "Punch", "Startup", "Damage", "On hit" }, UI.MUTED, UI.BODY)
 	for index, id in { "jab", "cross", "hook" } do
-		local move = boxer.moves[id]
-		row(y + index * 18, {
-			move.name,
-			move.startup .. "f",
-			tostring(move.damage),
-			signed(Boxers.advantage(move)),
-		}, UI.CREAM, UI.BOLD)
+		local function cells(move: Boxers.Move): { string }
+			return { move.name, move.startup .. "f", tostring(move.damage), signed(Boxers.advantage(move)) }
+		end
+		row(y + index * 18, cells(boxer.moves[id]), UI.CREAM, UI.BOLD, cells(base.moves[id]))
 	end
 end
 
@@ -64,27 +75,19 @@ local function lighten(color: Color3): Color3
 	return color:Lerp(Color3.new(1, 1, 1), 0.28)
 end
 
--- Fills each card with the player's own avatar in guard, wearing that boxer's gloves.
-local function fillPreview(viewport: ViewportFrame, character: Model, color: Color3)
+-- Fills each card with the player's own avatar in guard, ready for Gear.dress.
+local function fillPreview(viewport: ViewportFrame, character: Model): Model?
 	character.Archivable = true
 	local model = character:Clone()
 	for _, descendant in model:GetDescendants() do
-		if descendant:IsA("LuaSourceContainer") or descendant:IsA("BillboardGui") or descendant:IsA("Highlight") or descendant.Name == "BoxerGlove" then
+		if descendant:IsA("LuaSourceContainer") or descendant:IsA("BillboardGui") or descendant:IsA("Highlight") then
 			descendant:Destroy()
 		end
 	end
-	FighterAnimator.poseStatic(model)
-	for _, name in { "LeftHand", "RightHand" } do
-		local hand = model:FindFirstChild(name)
-		if hand and hand:IsA("BasePart") then
-			local glove = Instance.new("Part")
-			glove.Shape = Enum.PartType.Ball
-			glove.Size = Vector3.one * 1.15
-			glove.Color = color
-			glove.Material = Enum.Material.SmoothPlastic
-			glove.CFrame = hand.CFrame
-			glove.Parent = model
-		end
+	Gear.undress(model)
+	if not FighterAnimator.poseStatic(model) then
+		model:Destroy()
+		return nil
 	end
 	model.Parent = viewport
 
@@ -93,9 +96,10 @@ local function fillPreview(viewport: ViewportFrame, character: Model, color: Col
 	camera.CFrame = CFrame.lookAt(Vector3.new(-2.4, 1.6, -8.6), Vector3.new(0, 0.55, 0))
 	camera.Parent = viewport
 	viewport.CurrentCamera = camera
+	return model
 end
 
-function SelectScreen.new(parent: Instance, onPick: (string) -> (), onBack: () -> ())
+function SelectScreen.new(parent: Instance, onPick: (string, string, string) -> (), onBack: () -> ())
 	local gui = UI.new("ScreenGui", {
 		Name = "BoxerSelect",
 		ResetOnSpawn = false,
@@ -123,17 +127,31 @@ function SelectScreen.new(parent: Instance, onPick: (string) -> (), onBack: () -
 
 	UI.label({
 		Parent = stage,
-		Position = UDim2.fromOffset(0, 34),
-		Size = UDim2.new(1, 0, 0, 58),
+		Position = UDim2.fromOffset(0, 10),
+		Size = UDim2.new(1, 0, 0, 56),
 		Text = "CHOOSE YOUR BOXER",
 		Font = UI.HEAD,
-		TextSize = 54,
+		TextSize = 48,
 		TextXAlignment = Enum.TextXAlignment.Center,
 	})
 
 	local cards: { [string]: Card } = {}
 	local list = Boxers.list()
 	local selected = list[1].id
+	-- Gear ids by slot, "" for none. Empty until the screen first opens.
+	local gear: { [string]: string } = {}
+	local function refreshGear()
+		for id, card in cards do
+			local base = Boxers.get(id) :: Boxers.Boxer
+			local boxer = Gear.build(id, gear.gloves, gear.shoes) :: Boxers.Boxer
+			card.stats:ClearAllChildren()
+			UI.statBars(card.stats, 0, 20, boxer, lighten(boxer.color))
+			moveTable(card.stats, 108, boxer, base)
+			if card.preview then
+				Gear.dress(card.preview, boxer)
+			end
+		end
+	end
 	local function highlight()
 		for id, card in cards do
 			local on = id == selected
@@ -152,7 +170,7 @@ function SelectScreen.new(parent: Instance, onPick: (string) -> (), onBack: () -
 		local card = UI.new("TextButton", {
 			Name = boxer.id,
 			Parent = stage,
-			Position = UDim2.new(0.5, -totalWidth / 2 + (index - 1) * (CARD_W + CARD_GAP), 0, 108),
+			Position = UDim2.new(0.5, -totalWidth / 2 + (index - 1) * (CARD_W + CARD_GAP), 0, 72),
 			Size = UDim2.fromOffset(CARD_W, CARD_H),
 			BackgroundColor3 = UI.PANEL,
 			AutoButtonColor = false,
@@ -164,7 +182,7 @@ function SelectScreen.new(parent: Instance, onPick: (string) -> (), onBack: () -
 
 		local viewport = UI.new("ViewportFrame", {
 			Parent = card,
-			Size = UDim2.new(1, 0, 0, 184),
+			Size = UDim2.new(1, 0, 0, 126),
 			BackgroundColor3 = accent,
 			Ambient = Color3.fromRGB(170, 164, 170),
 			LightColor = Color3.fromRGB(255, 244, 226),
@@ -173,7 +191,7 @@ function SelectScreen.new(parent: Instance, onPick: (string) -> (), onBack: () -
 
 		UI.label({
 			Parent = card,
-			Position = UDim2.fromOffset(18, 190),
+			Position = UDim2.fromOffset(18, 132),
 			Size = UDim2.new(1, -36, 0, 38),
 			Text = string.upper(boxer.name),
 			Font = UI.HEAD,
@@ -181,7 +199,7 @@ function SelectScreen.new(parent: Instance, onPick: (string) -> (), onBack: () -
 		})
 		UI.label({
 			Parent = card,
-			Position = UDim2.fromOffset(18, 194),
+			Position = UDim2.fromOffset(18, 136),
 			Size = UDim2.new(1, -36, 0, 34),
 			Text = boxer.style,
 			TextSize = 15,
@@ -190,7 +208,7 @@ function SelectScreen.new(parent: Instance, onPick: (string) -> (), onBack: () -
 		})
 		UI.label({
 			Parent = card,
-			Position = UDim2.fromOffset(18, 230),
+			Position = UDim2.fromOffset(18, 172),
 			Size = UDim2.new(1, -36, 0, 66),
 			Text = boxer.blurb,
 			TextSize = 13,
@@ -198,8 +216,13 @@ function SelectScreen.new(parent: Instance, onPick: (string) -> (), onBack: () -
 			TextYAlignment = Enum.TextYAlignment.Top,
 		})
 
-		UI.statBars(card, 298, 20, boxer, accent)
-		moveTable(card, 406, boxer)
+		local stats = UI.new("Frame", {
+			Name = "Stats",
+			Parent = card,
+			Position = UDim2.fromOffset(0, 240),
+			Size = UDim2.new(1, 0, 0, 190),
+			BackgroundTransparency = 1,
+		})
 
 		local tag = UI.label({
 			Parent = card,
@@ -216,19 +239,97 @@ function SelectScreen.new(parent: Instance, onPick: (string) -> (), onBack: () -
 		})
 		UI.corner(6).Parent = tag
 
-		cards[boxer.id] = { button = card, stroke = stroke, tag = tag, viewport = viewport }
+		cards[boxer.id] = { button = card, stroke = stroke, tag = tag, viewport = viewport, stats = stats, preview = nil }
 		card.Activated:Connect(function()
 			selected = boxer.id
 			highlight()
 		end)
 	end
 
-	local function action(name: string, x: number, color: Color3, textColor: Color3): TextButton
+	-- Gear: one row of gloves and one of shoes, side by side under the cards.
+	local training = false
+	local function owns(id: string): boolean
+		return player:GetAttribute("Owns_" .. id) == true
+	end
+	-- Everything is free to try in training.
+	local function canUse(id: string): boolean
+		return id == "" or training or owns(id)
+	end
+	local chips: { Chip } = {}
+	local x = 32
+	for _, slot in Gear.SLOTS do
+		UI.label({
+			Parent = stage,
+			Position = UDim2.fromOffset(x, 517),
+			Size = UDim2.fromOffset(300, 18),
+			Text = string.upper(slot),
+			Font = UI.BOLD,
+			TextSize = 13,
+			TextColor3 = UI.MUTED,
+		})
+		local ids = { "" }
+		for _, item in Gear.list() do
+			if item.slot == slot then
+				table.insert(ids, item.id)
+			end
+		end
+		for _, id in ids do
+			local item = Gear.get(id)
+			local stroke = UI.stroke(UI.LINE, 1)
+			local chip = UI.new("TextButton", {
+				Name = if id == "" then "No_" .. slot else id,
+				Parent = stage,
+				Position = UDim2.fromOffset(x, 539),
+				Size = UDim2.fromOffset(164, 54),
+				BackgroundColor3 = UI.PANEL,
+				Text = "",
+				SelectionOrder = 5,
+			}, { UI.corner(8), stroke })
+			UI.new("Frame", {
+				Parent = chip,
+				Position = UDim2.fromOffset(6, 10),
+				Size = UDim2.new(0, 5, 1, -20),
+				BackgroundColor3 = if item then item.color else UI.LINE,
+			}, { UI.corner(3) })
+			table.insert(chips, {
+				slot = slot,
+				id = id,
+				button = chip,
+				stroke = stroke,
+				name = UI.label({
+					Parent = chip,
+					Position = UDim2.fromOffset(18, 8),
+					Size = UDim2.new(1, -22, 0, 20),
+					Text = if item then item.name else "Standard",
+					Font = UI.BOLD,
+					TextSize = 14,
+				}),
+				effect = UI.label({
+					Parent = chip,
+					Position = UDim2.fromOffset(18, 29),
+					Size = UDim2.new(1, -20, 0, 16),
+					Text = if item then item.effect else "No bonus",
+					TextSize = 11,
+					TextColor3 = UI.MUTED,
+				}),
+			})
+			chip.Activated:Connect(function()
+				if canUse(id) and gear[slot] ~= id then
+					gear[slot] = id
+					refreshGear()
+				end
+			end)
+			x = x + 172
+		end
+		x = x + 20
+	end
+
+	local function action(name: string, offset: number, color: Color3, textColor: Color3): TextButton
 		return UI.new("TextButton", {
 			Name = name,
 			Parent = stage,
 			AnchorPoint = Vector2.new(0.5, 0),
-			Position = UDim2.new(0.5, x, 0, 624),
+			Position = UDim2.new(0.5, offset, 0, 608),
 			Size = UDim2.fromOffset(270, 54),
 			BackgroundColor3 = color,
 			TextColor3 = textColor,
@@ -243,43 +344,52 @@ function SelectScreen.new(parent: Instance, onPick: (string) -> (), onBack: () -
 	back.Text = "BACK TO LOBBY"
 	local status = UI.label({
 		Parent = stage,
-		Position = UDim2.fromOffset(0, 684),
+		Position = UDim2.fromOffset(0, 670),
 		Size = UDim2.new(1, 0, 0, 24),
 		TextSize = 15,
 		TextColor3 = UI.MUTED,
 		TextXAlignment = Enum.TextXAlignment.Center,
 	})
 
-	local training = false
-	local function owns(id: string): boolean
-		return player:GetAttribute("Owns_" .. id) == true
+	local function choice(): string
+		return selected .. "|" .. gear.gloves .. "|" .. gear.shoes
 	end
-	-- Every boxer is free to try in training.
-	local function canUse(id: string): boolean
-		return training or owns(id)
-	end
-
+	local sent = ""
 	confirm.Activated:Connect(function()
 		if canUse(selected) then
-			onPick(selected)
+			sent = choice()
+			onPick(selected, gear.gloves, gear.shoes)
 		end
 	end)
 	back.Activated:Connect(onBack)
 
 	highlight()
 
-	task.spawn(function()
-		local character = player.Character or player.CharacterAdded:Wait()
-		character:WaitForChild("HumanoidRootPart", 10)
-		local deadline = os.clock() + 10
-		while not player:HasAppearanceLoaded() and os.clock() < deadline do
-			task.wait(0.2)
+	-- Runs while the screen is open, until every card has a whole avatar on it.
+	local filling = false
+	local function fillPreviews()
+		if filling then
+			return
 		end
-		character = player.Character or character
-		for _, boxer in list do
-			fillPreview(cards[boxer.id].viewport, character, boxer.color)
+		filling = true
+		local missing = true
+		while missing and gui.Enabled do
+			missing = false
+			local character = player.Character
+			local ready = character ~= nil and player:HasAppearanceLoaded()
+			for _, card in cards do
+				if not card.preview then
+					card.preview = if ready and character then fillPreview(card.viewport, character) else nil
+					missing = missing or card.preview == nil
+				end
+			end
+			if missing then
+				task.wait(0.3)
+			end
 		end
-	end)
+		filling = false
+		refreshGear()
+	end
 
 	local screen = {}
 
@@ -292,7 +402,15 @@ function SelectScreen.new(parent: Instance, onPick: (string) -> (), onBack: () -
 				selected = list[1].id
 				highlight()
 			end
+			-- Keep the gear picked last time, unless it was only borrowed in training.
+			for _, slot in Gear.SLOTS do
+				if not gear[slot] or not canUse(gear[slot]) then
+					gear[slot] = player:GetAttribute("Equipped_" .. slot) or ""
+				end
+			end
+			refreshGear()
 			gui.Enabled = true
+			task.spawn(fillPreviews)
 			if UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
 				GuiService.SelectedObject = cards[selected].button
 			end
@@ -318,16 +436,33 @@ function SelectScreen.new(parent: Instance, onPick: (string) -> (), onBack: () -
 			card.viewport.ImageTransparency = if usable then 0 else 0.55
 		end
 
+		for _, chip in chips do
+			local item = Gear.get(chip.id)
+			local on = gear[chip.slot] == chip.id
+			local usable = canUse(chip.id)
+			chip.stroke.Color = if on then UI.GOLD else UI.LINE
+			chip.stroke.Thickness = if on then 3 else 1
+			chip.button.BackgroundTransparency = if usable then 0 else 0.45
+			chip.name.TextTransparency = if usable then 0 else 0.45
+			if item then
+				chip.effect.Text = if usable then item.effect else item.price .. " coins in the shop"
+				chip.effect.TextColor3 = if usable then UI.MUTED else UI.GOLD
+			end
+		end
+
 		local usable = canUse(selected)
 		confirm.BackgroundTransparency = if usable then 0 else 0.6
 		confirm.TextTransparency = if usable then 0 else 0.3
 		local solo = snap.players < 2
 		back.Visible = solo
-		confirm.Position = UDim2.new(0.5, if solo then 145 else 0, 0, 624)
+		confirm.Position = UDim2.new(0.5, if solo then 145 else 0, 0, 608)
 		if not usable then
 			confirm.Text = "SOLD IN THE SHOP"
 		elseif snap.waiting then
-			confirm.Text = if snap.picked == selected then "LOCKED IN" else "SWITCH BOXER"
+			confirm.Text = if sent == choice()
+				then "LOCKED IN"
+				elseif snap.picked == selected then "CHANGE GEAR"
+				else "SWITCH BOXER"
 		elseif snap.mode == "training" then
 			confirm.Text = "START TRAINING"
 		else
@@ -336,7 +471,7 @@ function SelectScreen.new(parent: Instance, onPick: (string) -> (), onBack: () -
 
 		if solo then
 			status.Text = if snap.mode == "training"
-				then "Every boxer is free to try here. Practice against a dummy, with live frame data."
+				then "Every boxer and all gear are free to try here. Practice against a dummy, with live frame data."
 				else "One round. Drop them, or land more punches before the bell."
 		else
 			status.Text = (if snap.waiting

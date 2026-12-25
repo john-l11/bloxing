@@ -8,8 +8,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
-local Boxers = require(Shared:WaitForChild("Boxers"))
 local Config = require(Shared:WaitForChild("Config"))
+local Gear = require(Shared:WaitForChild("Gear"))
 local Types = require(Shared:WaitForChild("Types"))
 
 type Pose = { [string]: CFrame }
@@ -167,7 +167,7 @@ local function blend(a: Pose, b: Pose, alpha: number): Pose
 end
 
 local function punchPose(rig: Rig, snap: Types.FighterSnap): Pose?
-	local boxer = Boxers.get(snap.boxerId)
+	local boxer = Gear.build(snap.boxerId, snap.gloves, snap.shoes)
 	local move = boxer and boxer.moves[snap.moveId]
 	local punch = PUNCHES[snap.moveId]
 	if not move or not punch then
@@ -242,7 +242,7 @@ function FighterAnimator.sync(snap: Types.Snapshot?)
 		if fighter.serial ~= rig.serial then
 			rig.serial = fighter.serial
 			-- The snapshot can arrive partway through the move, so back-date the start.
-			local boxer = Boxers.get(fighter.boxerId)
+			local boxer = Gear.build(fighter.boxerId, fighter.gloves, fighter.shoes)
 			local move = boxer and boxer.moves[fighter.moveId]
 			local elapsed = fighter.frame
 			if move and fighter.state == "active" then
@@ -286,10 +286,11 @@ function FighterAnimator.start()
 end
 
 -- Places the parts of a model that is not being simulated (a ViewportFrame preview) in a guard pose.
-function FighterAnimator.poseStatic(model: Model)
+-- Returns false if the avatar is not whole yet, which happens while it is still loading.
+function FighterAnimator.poseStatic(model: Model): boolean
 	local root = model:FindFirstChild("HumanoidRootPart")
 	if not root or not root:IsA("BasePart") then
-		return
+		return false
 	end
 	root.CFrame = CFrame.identity
 	local joints = findJoints(model)
@@ -326,6 +327,13 @@ function FighterAnimator.poseStatic(model: Model)
 			end
 		end
 	end
+	for _, name in { "Head", "LeftHand", "RightHand", "LeftFoot", "RightFoot" } do
+		local part = model:FindFirstChild(name)
+		if not part or not placed[part] then
+			return false
+		end
+	end
+	return true
 end
 
 return FighterAnimator

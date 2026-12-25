@@ -7,6 +7,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Boxers = require(Shared:WaitForChild("Boxers"))
+local Gear = require(Shared:WaitForChild("Gear"))
 local Types = require(Shared:WaitForChild("Types"))
 
 local TrainingHUD = require(script.Parent:WaitForChild("TrainingHUD"))
@@ -96,7 +97,14 @@ local function updateSide(side: Side, fighter: Types.FighterSnap?, dt: number)
 		side.fill.BackgroundColor3 = boxer.color:Lerp(Color3.new(1, 1, 1), 0.28)
 	end
 	side.name.Text = string.upper(fighter.name)
-	local detail = (if boxer then boxer.style else "") .. "   Hits " .. fighter.hitsLanded
+	local parts = { if boxer then boxer.style else "" }
+	for _, id in { fighter.gloves, fighter.shoes } do
+		local item = Gear.get(id)
+		if item then
+			table.insert(parts, item.name)
+		end
+	end
+	local detail = table.concat(parts, ", ") .. "   Hits " .. fighter.hitsLanded
 	if fighter.knockdowns > 0 then
 		detail = detail .. "   Times down " .. fighter.knockdowns
 	end

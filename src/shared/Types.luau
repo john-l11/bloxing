@@ -4,6 +4,9 @@ export type FighterSnap = {
 	userId: number,
 	name: string,
 	boxerId: string,
+	-- Gear ids, or "" for none.
+	gloves: string,
+	shoes: string,
 	stamina: number,
 	-- What main stamina can recover to. Drops with every get-up.
 	greyStamina: number,

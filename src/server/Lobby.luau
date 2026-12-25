@@ -250,7 +250,7 @@ function Lobby.build(): Built
 	text(lobby:FindFirstChild("Monitor") :: BasePart, Enum.NormalId.Front, "EARN COINS", GOLD)
 
 	local shop = station(-136, 58)
-	booth(lobby, shop, "BOXER SHOP", GOLD)
+	booth(lobby, shop, "SHOP", GOLD)
 	block(lobby, "Counter", Vector3.new(24, 3, 2.4), shop * CFrame.new(0, 1.7, 7), WOOD, Enum.Material.WoodPlanks)
 	local forSale = {}
 	for _, boxer in Boxers.list() do
@@ -288,7 +288,7 @@ function Lobby.build(): Built
 	local prompts = {
 		friendly = kiosk(lobby, friendly * CFrame.new(0, 0.4, -4), BLUE, "Pick a friend", "Friendly match"),
 		cpu = kiosk(lobby, cpu * CFrame.new(0, 0.4, -4), PURPLE, "Fight", "CPU match"),
-		shop = kiosk(lobby, shop * CFrame.new(0, 0.4, -4), GOLD, "Browse", "Boxer shop"),
+		shop = kiosk(lobby, shop * CFrame.new(0, 0.4, -4), GOLD, "Browse", "Boxers and gear"),
 		training = kiosk(lobby, training * CFrame.new(0, 0.4, -4), GREEN, "Train", "Training gym"),
 	}
 

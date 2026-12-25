@@ -166,10 +166,12 @@ local function startMatch(mode: string, players: { Player })
 		players = players,
 		origin = slot.origin,
 		aiId = slot.aiId,
-		-- Training is where players try boxers before buying them.
-		canUse = function(player: Player, boxerId: string): boolean
-			return mode == "training" or Profiles.owns(player, boxerId)
+		-- Training is where players try boxers and gear before buying them.
+		canUse = function(player: Player, id: string): boolean
+			return mode == "training" or Profiles.owns(player, id)
 		end,
+		equipped = Profiles.equipped,
+		equip = Profiles.equip,
 		onResult = function(winnerId: number, draw: boolean)
 			return pay(mode, match.players, winnerId, draw)
 		end,
@@ -391,10 +393,10 @@ function Director.start(given: Remotes)
 	end
 
 	remotes.LobbyAction.OnServerEvent:Connect(onLobbyAction)
-	remotes.SelectBoxer.OnServerEvent:Connect(function(player, boxerId)
+	remotes.SelectBoxer.OnServerEvent:Connect(function(player, boxerId, gloves, shoes)
 		local match = matches[player]
 		if match and type(boxerId) == "string" then
-			match:onSelect(player, boxerId)
+			match:onSelect(player, boxerId, { gloves = gloves, shoes = shoes })
 		end
 	end)
 	remotes.CombatInput.OnServerEvent:Connect(function(player, payload)

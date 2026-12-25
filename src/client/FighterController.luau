@@ -6,6 +6,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Boxers = require(Shared:WaitForChild("Boxers"))
 local Config = require(Shared:WaitForChild("Config"))
+local Gear = require(Shared:WaitForChild("Gear"))
 local Types = require(Shared:WaitForChild("Types"))
 
 type Snapshot = Types.Snapshot
@@ -51,7 +52,7 @@ local function walkSpeed(snap: Snapshot): number
 	if not you or snap.phase ~= "fight" then
 		return 0
 	end
-	local boxer = Boxers.get(you.boxerId)
+	local boxer = Gear.build(you.boxerId, you.gloves, you.shoes)
 	if not boxer then
 		return 0
 	end
@@ -133,7 +134,7 @@ function FighterController.update(dt: number, snap: Snapshot?)
 		if os.clock() < predictedUntil then
 			predictedUntil = 0
 		else
-			local boxer = Boxers.get(you.boxerId)
+			local boxer = Gear.build(you.boxerId, you.gloves, you.shoes)
 			if boxer then
 				local flat = Vector3.new(you.stepX, 0, you.stepZ)
 				if flat.Magnitude > 0.05 then

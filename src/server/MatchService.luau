@@ -5,6 +5,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Boxers = require(Shared:WaitForChild("Boxers"))
 local Config = require(Shared:WaitForChild("Config"))
+local Gear = require(Shared:WaitForChild("Gear"))
 local Types = require(Shared:WaitForChild("Types"))
 
 local Combat = require(script.Parent:WaitForChild("Combat"))
@@ -47,7 +48,11 @@ export type Options = {
 	players: { Player },
 	origin: Vector3,
 	aiId: number, -- Unique per ring. Clients find fighters by id.
+	-- Takes a boxer id or a gear id.
 	canUse: (Player, string) -> boolean,
+	-- Gear ids by slot: what the player wore last, and a new choice to remember.
+	equipped: (Player) -> { [string]: string },
+	equip: (Player, { [string]: string }) -> (),
 	-- Pays out and returns what each player earned.
 	onResult: (winnerId: number, draw: boolean) -> { [number]: number },
 	onClosed: (notice: string?) -> (),
@@ -83,38 +88,15 @@ local function flatLook(pos: Vector3, target: Vector3): CFrame
 	return CFrame.lookAt(pos, pos + flat)
 end
 
-local function addGloves(model: Model, color: Color3)
-	for _, handName in { "LeftHand", "RightHand" } do
-		local hand = model:FindFirstChild(handName)
-		if hand and hand:IsA("BasePart") then
-			local glove = Instance.new("Part")
-			glove.Name = "BoxerGlove"
-			glove.Shape = Enum.PartType.Ball
-			glove.Size = Vector3.one * 1.15
-			glove.Color = color
-			glove.Material = Enum.Material.SmoothPlastic
-			glove.CanCollide = false
-			glove.CanTouch = false
-			glove.CanQuery = false
-			glove.Massless = true
-			glove.CFrame = hand.CFrame
-			local weld = Instance.new("WeldConstraint")
-			weld.Part0 = hand
-			weld.Part1 = glove
-			weld.Parent = glove
-			glove.Parent = model
-		end
-	end
-end
-
 -- Removes everything prepare() adds. The AI is cloned from a prepared fighter, so it needs this too.
 local function strip(model: Model)
 	for _, descendant in model:GetDescendants() do
 		local name = descendant.Name
-		if name == "BoxerTint" or name == "BoxerName" or name == "BoxerGlove" then
+		if name == "BoxerTint" or name == "BoxerName" then
 			descendant:Destroy()
 		end
 	end
+	Gear.undress(model)
 	model:SetAttribute("BoxerUserId", nil)
 	model:SetAttribute("BoxerId", nil)
 end
@@ -137,7 +119,7 @@ local function prepare(model: Model, boxer: Boxers.Boxer, userId: number)
 	model:SetAttribute("BoxerUserId", userId)
 	model:SetAttribute("BoxerId", boxer.id)
 
-	addGloves(model, boxer.color)
+	Gear.dress(model, boxer)
 
 	local highlight = Instance.new("Highlight")
 	highlight.Name = "BoxerTint"
@@ -229,6 +211,7 @@ function MatchService.new(remotes: Remotes, options: Options)
 	self.selectUntil = if #options.players > 1 then os.clock() + Config.SELECT_SECONDS else math.huge
 	self.fighters = {} :: { Combat.Fighter }
 	self.picks = {} :: { [number]: string }
+	self.gear = {} :: { [number]: { [string]: string } }
 	self.inputs = {} :: { [number]: Input }
 	self.anims = {} :: { [number]: AnimSet }
 	self.timeLeft = Config.ROUND_SECONDS
@@ -290,6 +273,8 @@ function MatchService:snapFighter(fighter: Combat.Fighter): FighterSnap
 		userId = fighter.userId,
 		name = fighter.displayName,
 		boxerId = fighter.boxer.id,
+		gloves = fighter.boxer.gloves or "",
+		shoes = fighter.boxer.shoes or "",
 		stamina = fighter.stamina,
 		greyStamina = fighter.greyStamina,
 		maxStamina = fighter.boxer.maxStamina,
@@ -501,7 +486,8 @@ function MatchService:start()
 	-- Fresh characters every time, so nothing carries over from the lobby or the last round.
 	local spawned: { Combat.Fighter } = {}
 	for index, player in self.players do
-		local boxer = Boxers.get(self.picks[player.UserId] or "")
+		local gear = self.gear[player.UserId] or {}
+		local boxer = Gear.build(self.picks[player.UserId] or "", gear.gloves, gear.shoes)
 		local character = waitForCharacter(player)
 		if self.closed then
 			return
@@ -559,11 +545,24 @@ function MatchService:clearAttack(fighter: Combat.Fighter)
 	end
 end
 
-function MatchService:onSelect(player: Player, boxerId: string)
+function MatchService:onSelect(player: Player, boxerId: string, wanted: { [string]: any })
 	if self.phase ~= "select" or not Boxers.get(boxerId) or not self.options.canUse(player, boxerId) then
 		return
 	end
+	local gear: { [string]: string } = {}
+	for _, slot in Gear.SLOTS do
+		local id = wanted[slot]
+		local item = if type(id) == "string" then Gear.get(id) else nil
+		if item and item.slot == slot and self.options.canUse(player, item.id) then
+			gear[slot] = item.id
+		end
+	end
 	self.picks[player.UserId] = boxerId
+	self.gear[player.UserId] = gear
+	-- Training can be borrowed gear, so it isn't remembered.
+	if self.mode ~= "training" then
+		self.options.equip(player, gear)
+	end
 	for _, other in self.players do
 		if not self.picks[other.UserId] then
 			self:broadcast()
@@ -1019,6 +1018,7 @@ function MatchService:heartbeat(dt: number)
 		for _, player in self.players do
 			if not self.picks[player.UserId] then
 				self.picks[player.UserId] = Config.DEFAULT_BOXER
+				self.gear[player.UserId] = self.options.equipped(player)
 			end
 		end
 		task.spawn(function()

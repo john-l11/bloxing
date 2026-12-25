@@ -1,6 +1,7 @@
 --!strict
 
--- Coins and owned boxers. Clients read them from player attributes: Coins and Owns_<boxerId>.
+-- Coins, owned boxers and gear, and what is equipped. Clients read them from player attributes:
+-- Coins, Owns_<id> and Equipped_<slot>.
 
 local DataStoreService = game:GetService("DataStoreService")
 local Players = game:GetService("Players")
@@ -10,14 +11,19 @@ local RunService = game:GetService("RunService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Boxers = require(Shared:WaitForChild("Boxers"))
 local Config = require(Shared:WaitForChild("Config"))
+local Gear = require(Shared:WaitForChild("Gear"))
 
 type Profile = {
 	coins: number,
+	-- Boxers and gear, by id.
 	owned: { [string]: boolean },
+	-- What was worn last, by slot.
+	equipped: { [string]: string },
+	equippedChanged: boolean,
 	-- Coins earned or spent since the last save. Saves add this to the stored total instead of
 	-- replacing it, so two servers saving the same player can't wipe out each other's changes.
 	delta: number,
-	-- False until the stored data has been read. Boxers can't be bought before then.
+	-- False until the stored data has been read. Nothing can be bought before then.
 	loaded: boolean,
 	dirty: boolean,
 	saving: boolean,
@@ -26,6 +32,7 @@ type Profile = {
 type Saved = {
 	coins: number,
 	owned: { [string]: boolean },
+	equipped: { [string]: string },
 	-- Ids of the latest Robux purchases already paid out, oldest first.
 	receipts: { string },
 }
@@ -52,16 +59,25 @@ local function publish(player: Player, profile: Profile)
 	for _, boxer in Boxers.list() do
 		player:SetAttribute("Owns_" .. boxer.id, boxer.price == 0 or profile.owned[boxer.id] == true)
 	end
+	for _, item in Gear.list() do
+		player:SetAttribute("Owns_" .. item.id, profile.owned[item.id] == true)
+	end
+	for _, slot in Gear.SLOTS do
+		player:SetAttribute("Equipped_" .. slot, profile.equipped[slot] or "")
+	end
 end
 
 local function readSaved(data: any): Saved
-	local saved: Saved = { coins = Config.STARTING_COINS, owned = {}, receipts = {} }
+	local saved: Saved = { coins = Config.STARTING_COINS, owned = {}, equipped = {}, receipts = {} }
 	if type(data) == "table" then
 		if type(data.coins) == "number" then
 			saved.coins = data.coins
 		end
 		if type(data.owned) == "table" then
 			saved.owned = table.clone(data.owned)
+		end
+		if type(data.equipped) == "table" then
+			saved.equipped = table.clone(data.equipped)
 		end
 		if type(data.receipts) == "table" then
 			saved.receipts = table.clone(data.receipts)
@@ -85,6 +101,8 @@ local function commit(player: Player, profile: Profile, purchase: { id: string, 
 	local delta = profile.delta
 	profile.delta = 0
 	local owned = table.clone(profile.owned)
+	local equipped = if profile.equippedChanged then table.clone(profile.equipped) else nil
+	profile.equippedChanged = false
 
 	local ok, result
 	local fresh = false
@@ -97,6 +115,9 @@ local function commit(player: Player, profile: Profile, purchase: { id: string, 
 				written.coins = math.max(0, written.coins + delta)
 				for id in owned do
 					written.owned[id] = true
+				end
+				if equipped then
+					written.equipped = equipped
 				end
 				fresh = purchase ~= nil and table.find(written.receipts, purchase.id) == nil
 				if purchase and fresh then
@@ -122,12 +143,16 @@ local function commit(player: Player, profile: Profile, purchase: { id: string, 
 		for id in written.owned do
 			profile.owned[id] = true
 		end
+		if not profile.equippedChanged then
+			profile.equipped = written.equipped
+		end
 		profile.loaded = true
 		if player.Parent then
 			publish(player, profile)
 		end
 	else
 		profile.delta = profile.delta + delta
+		profile.equippedChanged = profile.equippedChanged or equipped ~= nil
 		profile.dirty = true
 		warn("[Bloxing] Could not save " .. player.Name .. ": " .. tostring(result))
 	end
@@ -153,6 +178,8 @@ local function load(player: Player)
 	local profile: Profile = {
 		coins = Config.STARTING_COINS,
 		owned = {},
+		equipped = {},
+		equippedChanged = false,
 		delta = 0,
 		loaded = not storeOk,
 		dirty = false,
@@ -173,6 +200,7 @@ local function load(player: Player)
 			local saved = readSaved(data)
 			profile.coins = saved.coins
 			profile.owned = saved.owned
+			profile.equipped = saved.equipped
 			profile.loaded = true
 		else
 			-- The next save that works also reads the stored data, so keep trying in autosave.
@@ -188,13 +216,42 @@ local function load(player: Player)
 	end
 end
 
-function Profiles.owns(player: Player, boxerId: string): boolean
-	local boxer = Boxers.get(boxerId)
+-- Anything the shop sells.
+local function product(id: string): { name: string, price: number }?
+	return (Boxers.get(id) or Gear.get(id)) :: any
+end
+
+function Profiles.owns(player: Player, id: string): boolean
+	local item = product(id)
 	local profile = profiles[player]
-	if not boxer then
+	if not item then
 		return false
 	end
-	return boxer.price == 0 or (profile ~= nil and profile.owned[boxerId] == true)
+	return item.price == 0 or (profile ~= nil and profile.owned[id] == true)
+end
+
+function Profiles.equipped(player: Player): { [string]: string }
+	local out = {}
+	local profile = profiles[player]
+	if profile then
+		for _, slot in Gear.SLOTS do
+			local item = Gear.get(profile.equipped[slot])
+			if item and item.slot == slot and Profiles.owns(player, item.id) then
+				out[slot] = item.id
+			end
+		end
+	end
+	return out
+end
+
+function Profiles.equip(player: Player, gear: { [string]: string })
+	local profile = profiles[player]
+	if profile and (profile.equipped.gloves ~= gear.gloves or profile.equipped.shoes ~= gear.shoes) then
+		profile.equipped = table.clone(gear)
+		profile.equippedChanged = true
+		profile.dirty = true
+		publish(player, profile)
+	end
 end
 
 function Profiles.addCoins(player: Player, amount: number)
@@ -207,25 +264,25 @@ function Profiles.addCoins(player: Player, amount: number)
 	end
 end
 
-function Profiles.buy(player: Player, boxerId: string): (boolean, string)
-	local boxer = Boxers.get(boxerId)
+function Profiles.buy(player: Player, id: string): (boolean, string)
+	local item = product(id)
 	local profile = profiles[player]
-	if not boxer or not profile then
-		return false, "That boxer isn't available right now."
+	if not item or not profile then
+		return false, "That isn't available right now."
 	elseif not profile.loaded then
 		return false, "Your saved coins haven't loaded yet. Try again in a minute."
-	elseif Profiles.owns(player, boxerId) then
-		return false, "You already have " .. boxer.name .. "."
-	elseif profile.coins < boxer.price then
-		return false, "You need " .. (boxer.price - profile.coins) .. " more coins for " .. boxer.name .. "."
+	elseif Profiles.owns(player, id) then
+		return false, "You already have " .. item.name .. "."
+	elseif profile.coins < item.price then
+		return false, "You need " .. (item.price - profile.coins) .. " more coins for " .. item.name .. "."
 	end
-	profile.coins = profile.coins - boxer.price
-	profile.delta = profile.delta - boxer.price
-	profile.owned[boxerId] = true
+	profile.coins = profile.coins - item.price
+	profile.delta = profile.delta - item.price
+	profile.owned[id] = true
 	profile.dirty = true
 	publish(player, profile)
 	task.spawn(save, player)
-	return true, boxer.name .. " is yours."
+	return true, "Unlocked " .. item.name .. "."
 end
 
 -- Pays out a Robux purchase. Only returns true once the coins are safely stored, because Roblox

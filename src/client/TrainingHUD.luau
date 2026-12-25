@@ -9,6 +9,7 @@ local UserInputService = game:GetService("UserInputService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Boxers = require(Shared:WaitForChild("Boxers"))
 local Config = require(Shared:WaitForChild("Config"))
+local Gear = require(Shared:WaitForChild("Gear"))
 local Types = require(Shared:WaitForChild("Types"))
 
 local UI = require(script.Parent:WaitForChild("UI"))
@@ -183,7 +184,7 @@ function TrainingHUD.new(parent: Instance, act: (string, any) -> ())
 	end
 
 	local screen = { run = run }
-	local shownBoxer = ""
+	local shownBoxer: Boxers.Boxer? = nil
 
 	function screen.update(snap: Types.Snapshot)
 		local active = snap.mode == "training" and snap.you ~= nil and (snap.phase == "fight" or snap.phase == "intro")
@@ -194,9 +195,9 @@ function TrainingHUD.new(parent: Instance, act: (string, any) -> ())
 		end
 		current = snap.dummy
 
-		if you.boxerId ~= shownBoxer then
-			shownBoxer = you.boxerId
-			local boxer = Boxers.get(you.boxerId)
+		local boxer = Gear.build(you.boxerId, you.gloves, you.shoes)
+		if boxer ~= shownBoxer then
+			shownBoxer = boxer
 			if boxer then
 				for id, cells in moveRows do
 					local move = boxer.moves[id]

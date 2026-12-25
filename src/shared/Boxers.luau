@@ -56,6 +56,11 @@ export type Boxer = {
 	aiBlock: number,
 	retreat: boolean,
 	moves: { [string]: Move },
+	-- Set by Gear.build when gear is worn.
+	gloves: string?,
+	shoes: string?,
+	-- Blocked punches cost no stamina.
+	sealedGuard: boolean?,
 }
 
 local Boxers = {}

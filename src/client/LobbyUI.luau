@@ -13,6 +13,7 @@ local UserInputService = game:GetService("UserInputService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Boxers = require(Shared:WaitForChild("Boxers"))
 local Config = require(Shared:WaitForChild("Config"))
+local Gear = require(Shared:WaitForChild("Gear"))
 local Types = require(Shared:WaitForChild("Types"))
 
 local UI = require(script.Parent:WaitForChild("UI"))
@@ -44,6 +45,44 @@ local function focus(target: GuiObject?)
 	if UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
 		GuiService.SelectedObject = target
 	end
+end
+
+-- A pair of gloves or shoes, drawn from plain shapes like the ones worn in the ring.
+local function gearPicture(card: Frame, item: Gear.Item)
+	local view = UI.new("ViewportFrame", {
+		Parent = card,
+		Size = UDim2.new(1, 0, 0, 128),
+		BackgroundColor3 = item.color:Lerp(UI.INK, 0.6),
+		Ambient = Color3.fromRGB(170, 164, 170),
+		LightColor = Color3.fromRGB(255, 244, 226),
+		LightDirection = Vector3.new(0.6, -1, 1),
+	}, { UI.corner(10) })
+	local function shape(kind: Enum.PartType, size: Vector3, position: Vector3, color: Color3)
+		local part = Instance.new("Part")
+		part.Shape = kind
+		part.Size = size
+		part.Position = position
+		part.Color = color
+		part.Material = Enum.Material.SmoothPlastic
+		part.Anchored = true
+		part.Parent = view
+	end
+	for _, side in { -1, 1 } do
+		if item.slot == "gloves" then
+			shape(Enum.PartType.Ball, Vector3.one * 1.3, Vector3.new(side * 0.8, 0.25, 0), item.color)
+			shape(Enum.PartType.Ball, Vector3.one * 0.6, Vector3.new(side * 0.2, 0.2, -0.35), item.color)
+			shape(Enum.PartType.Block, Vector3.new(0.9, 0.5, 0.9), Vector3.new(side * 0.8, -0.6, 0), UI.CREAM)
+		else
+			shape(Enum.PartType.Block, Vector3.new(0.8, 0.45, 1.5), Vector3.new(side * 0.65, -0.5, -0.2), item.color)
+			shape(Enum.PartType.Block, Vector3.new(0.76, 1, 0.8), Vector3.new(side * 0.65, 0.2, 0.15), item.color)
+			shape(Enum.PartType.Block, Vector3.new(0.86, 0.14, 1.56), Vector3.new(side * 0.65, -0.76, -0.2), UI.CREAM)
+		end
+	end
+	local camera = Instance.new("Camera")
+	camera.FieldOfView = 30
+	camera.CFrame = CFrame.lookAt(Vector3.new(2.2, 1.8, -5), Vector3.new(0, -0.1, 0))
+	camera.Parent = view
+	view.CurrentCamera = camera
 end
 
 function LobbyUI.new(parent: Instance, act: (string, any) -> ())
@@ -335,48 +374,102 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 	end
 
 	-- Shop
-	local shop = panel("shop", "BOXER SHOP", Vector2.new(1010, 612))
+	local shop = panel("shop", "SHOP", Vector2.new(1010, 612))
 	UI.label({
 		Parent = shop,
-		Position = UDim2.fromOffset(270, 26),
-		Size = UDim2.fromOffset(600, 28),
-		TextSize = 16,
+		Position = UDim2.fromOffset(392, 26),
+		Size = UDim2.fromOffset(490, 28),
+		TextSize = 15,
 		TextColor3 = UI.MUTED,
-		Text = "Try any boxer free in the training gym before you buy.",
+		Text = "Try anything free in the training gym before you buy.",
 	})
-	local forSale = {}
+	local pages: { [string]: Frame } = {}
+	local tabs: { [string]: TextButton } = {}
+	local function showPage(name: string)
+		for id, page in pages do
+			page.Visible = id == name
+			tabs[id].BackgroundColor3 = if id == name then UI.RED else UI.LINE
+		end
+	end
+	for index, name in { "Boxers", "Gear" } do
+		pages[name] = UI.new("Frame", {
+			Name = name,
+			Parent = shop,
+			Position = UDim2.fromOffset(0, 78),
+			Size = UDim2.new(1, 0, 0, 414),
+			BackgroundTransparency = 1,
+		})
+		tabs[name] = button({
+			Name = name .. "Tab",
+			Parent = shop,
+			Position = UDim2.fromOffset(130 + (index - 1) * 122, 20),
+			Size = UDim2.fromOffset(112, 38),
+			Text = name,
+		})
+		tabs[name].Activated:Connect(function()
+			showPage(name)
+		end)
+	end
+	showPage("Boxers")
+	local forSale: { Boxers.Boxer } = {}
 	for _, boxer in Boxers.list() do
 		if boxer.price > 0 then
 			table.insert(forSale, boxer)
 		end
 	end
 	local buyButtons: { [string]: TextButton } = {}
+	local prices: { [string]: number } = {}
 	local confirming: string? = nil
 	local function fillShop()
 		local balance = player:GetAttribute("Coins") or 0
-		for _, boxer in forSale do
-			local buy = buyButtons[boxer.id]
-			if player:GetAttribute("Owns_" .. boxer.id) then
+		for id, buy in buyButtons do
+			local price = prices[id]
+			if player:GetAttribute("Owns_" .. id) then
 				buy.Text = "OWNED"
 				buy.BackgroundColor3 = UI.LINE
-			elseif confirming == boxer.id then
-				buy.Text = "CONFIRM " .. boxer.price .. " COINS"
+			elseif confirming == id then
+				buy.Text = "CONFIRM " .. price .. " COINS"
 				buy.BackgroundColor3 = UI.GREEN
-			elseif balance >= boxer.price then
-				buy.Text = "BUY FOR " .. boxer.price
+			elseif balance >= price then
+				buy.Text = "BUY FOR " .. price
 				buy.BackgroundColor3 = UI.RED
 			else
-				buy.Text = (boxer.price - balance) .. " MORE COINS"
+				buy.Text = (price - balance) .. " MORE COINS"
 				buy.BackgroundColor3 = UI.LINE
 			end
 		end
+	end
+	local function buyButton(card: Frame, id: string, price: number, margin: number, textSize: number)
+		local buy = button({
+			Name = "Buy",
+			Parent = card,
+			Position = UDim2.new(0, margin, 1, -66),
+			Size = UDim2.new(1, -margin * 2, 0, 48),
+			Font = UI.HEAD,
+			TextSize = textSize,
+		})
+		prices[id] = price
+		buyButtons[id] = buy
+		buy.Activated:Connect(function()
+			if player:GetAttribute("Owns_" .. id) or (player:GetAttribute("Coins") or 0) < price then
+				return
+			end
+			-- Two clicks, so a stray one never spends coins.
+			if confirming == id then
+				confirming = nil
+				act("buy", id)
+			else
+				confirming = id
+			end
+			fillShop()
+		end)
 	end
 	for index, boxer in forSale do
 		local accent = boxer.color:Lerp(Color3.new(1, 1, 1), 0.28)
 		local card = UI.new("Frame", {
 			Name = boxer.id,
-			Parent = shop,
-			Position = UDim2.fromOffset(26 + (index - 1) * 324, 78),
+			Parent = pages.Boxers,
+			Position = UDim2.fromOffset(26 + (index - 1) * 324, 0),
 			Size = UDim2.fromOffset(310, 414),
 			BackgroundColor3 = UI.INK,
 		}, { UI.corner(10) })
@@ -419,28 +512,55 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 			TextColor3 = UI.MUTED,
 			Text = "Best combo: " .. (Boxers.combos(boxer)[1] or "counter hits only"),
 		})
-		local buy = button({
-			Name = "Buy",
+		buyButton(card, boxer.id, boxer.price, 18, 22)
+	end
+	for index, item in Gear.list() do
+		local card = UI.new("Frame", {
+			Name = item.id,
+			Parent = pages.Gear,
+			Position = UDim2.fromOffset(26 + (index - 1) * 194, 0),
+			Size = UDim2.fromOffset(182, 414),
+			BackgroundColor3 = UI.INK,
+		}, { UI.corner(10) })
+		gearPicture(card, item)
+		UI.label({
 			Parent = card,
-			Position = UDim2.new(0, 18, 1, -66),
-			Size = UDim2.new(1, -36, 0, 48),
-			Font = UI.HEAD,
-			TextSize = 22,
+			Position = UDim2.fromOffset(14, 138),
+			Size = UDim2.new(1, -28, 0, 16),
+			Font = UI.BOLD,
+			TextSize = 12,
+			TextColor3 = UI.MUTED,
+			Text = string.upper(item.slot),
 		})
-		buyButtons[boxer.id] = buy
-		buy.Activated:Connect(function()
-			if player:GetAttribute("Owns_" .. boxer.id) or (player:GetAttribute("Coins") or 0) < boxer.price then
-				return
-			end
-			-- Two clicks, so a stray one never spends coins.
-			if confirming == boxer.id then
-				confirming = nil
-				act("buy", boxer.id)
-			else
-				confirming = boxer.id
-			end
-			fillShop()
-		end)
+		UI.label({
+			Parent = card,
+			Position = UDim2.fromOffset(14, 154),
+			Size = UDim2.new(1, -28, 0, 34),
+			Font = UI.HEAD,
+			TextSize = 26,
+			Text = string.upper(item.name),
+		})
+		UI.label({
+			Parent = card,
+			Position = UDim2.fromOffset(14, 194),
+			Size = UDim2.new(1, -28, 0, 38),
+			Font = UI.BOLD,
+			TextSize = 15,
+			TextWrapped = true,
+			TextYAlignment = Enum.TextYAlignment.Top,
+			TextColor3 = UI.GOLD,
+			Text = item.effect,
+		})
+		UI.label({
+			Parent = card,
+			Position = UDim2.fromOffset(14, 240),
+			Size = UDim2.new(1, -28, 0, 100),
+			TextSize = 14,
+			TextWrapped = true,
+			TextYAlignment = Enum.TextYAlignment.Top,
+			Text = item.blurb,
+		})
+		buyButton(card, item.id, item.price, 12, 18)
 	end
 
 	-- Coin packs, sold for Robux
@@ -522,7 +642,7 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 		Parent = noticeGui,
 		AnchorPoint = Vector2.new(0.5, 0),
 		Position = UDim2.fromScale(0.5, 0),
-		Size = UDim2.fromOffset(1280, 200),
+		Size = UDim2.fromOffset(1280, 720),
 		BackgroundTransparency = 1,
 	})
 	UI.autoScale(noticeGui, noticeStage)
@@ -612,6 +732,7 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 			fillFriendly()
 			focus(inviteOutside)
 		else
+			showPage("Boxers")
 			fillShop()
 			for _, loadPrice in priceLoaders do
 				task.spawn(loadPrice)
@@ -625,6 +746,8 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 		noticeToken = noticeToken + 1
 		local token = noticeToken
 		notice.Text = message
+		-- Below the shop, so it never covers the tabs.
+		notice.Position = UDim2.new(0.5, 0, 0, if openName == "shop" then 676 else 78)
 		notice.Visible = true
 		task.delay(4, function()
 			if token == noticeToken then
