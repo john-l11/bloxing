@@ -212,9 +212,9 @@ local function targetPose(rig: Rig): (Pose, number)
 end
 
 -- Which fighters exist and what they are doing, from the latest snapshot.
-function FighterAnimator.sync(snap: Types.Snapshot)
+function FighterAnimator.sync(snap: Types.Snapshot?)
 	local seen: { [number]: boolean } = {}
-	for _, fighter in snap.fighters do
+	for _, fighter in if snap then snap.fighters else {} do
 		seen[fighter.userId] = true
 		local rig = rigs[fighter.userId]
 		if not rig or not rig.model:IsDescendantOf(workspace) then
@@ -253,7 +253,7 @@ function FighterAnimator.sync(snap: Types.Snapshot)
 			rig.moveStart = os.clock() - elapsed * Config.FRAME
 		end
 		rig.snap = fighter
-		rig.won = snap.phase == "end" and snap.result ~= nil and not snap.result.draw and snap.result.winnerId == fighter.userId
+		rig.won = snap ~= nil and snap.phase == "end" and snap.result ~= nil and not snap.result.draw and snap.result.winnerId == fighter.userId
 	end
 
 	for userId, rig in rigs do

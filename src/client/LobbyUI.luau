@@ -1,0 +1,588 @@
+--!strict
+
+-- Everything on screen while walking around the plaza: coins, queue status, fight offers,
+-- the friendly match list and the shop.
+
+local GuiService = game:GetService("GuiService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local SocialService = game:GetService("SocialService")
+local UserInputService = game:GetService("UserInputService")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Boxers = require(Shared:WaitForChild("Boxers"))
+local Types = require(Shared:WaitForChild("Types"))
+
+local UI = require(script.Parent:WaitForChild("UI"))
+
+local LobbyUI = {}
+
+local player = Players.LocalPlayer
+
+local function button(props: { [string]: any }): TextButton
+	local object = UI.new("TextButton", {
+		BackgroundColor3 = UI.RED,
+		TextColor3 = UI.CREAM,
+		Font = UI.BOLD,
+		TextSize = 17,
+	}, { UI.corner(8) })
+	local parent = props.Parent
+	for key, value in props do
+		if key ~= "Parent" then
+			object[key] = value
+		end
+	end
+	object.Parent = parent
+	return object
+end
+
+local function focus(target: GuiObject?)
+	if UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
+		GuiService.SelectedObject = target
+	end
+end
+
+function LobbyUI.new(parent: Instance, act: (string, any) -> ())
+	local gui = UI.new("ScreenGui", {
+		Name = "LobbyUI",
+		ResetOnSpawn = false,
+		IgnoreGuiInset = true,
+		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+		DisplayOrder = 3,
+		Parent = parent,
+	})
+	local stage = UI.new("Frame", {
+		Name = "Stage",
+		Parent = gui,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(1280, 720),
+		BackgroundTransparency = 1,
+	})
+	UI.autoScale(gui, stage)
+
+	local coins = UI.label({
+		Name = "Coins",
+		Parent = stage,
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 24),
+		Size = UDim2.fromOffset(190, 42),
+		BackgroundTransparency = 0.15,
+		BackgroundColor3 = UI.PANEL,
+		Font = UI.BOLD,
+		TextSize = 20,
+		TextColor3 = UI.GOLD,
+		TextXAlignment = Enum.TextXAlignment.Center,
+	})
+	UI.corner(21).Parent = coins
+
+	local banner = UI.label({
+		Name = "QueueBanner",
+		Parent = stage,
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 1, -40),
+		Size = UDim2.fromOffset(520, 48),
+		BackgroundTransparency = 0.1,
+		BackgroundColor3 = UI.PANEL,
+		Font = UI.BOLD,
+		TextSize = 18,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Visible = false,
+	})
+	UI.corner(10).Parent = banner
+
+	-- Fight offer
+	local offerCard = UI.new("Frame", {
+		Name = "Offer",
+		Parent = stage,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.45),
+		Size = UDim2.fromOffset(500, 220),
+		BackgroundColor3 = UI.PANEL,
+		Visible = false,
+		ZIndex = 5,
+	}, { UI.corner(12), UI.stroke(UI.GOLD, 2) })
+	local offerTitle = UI.label({
+		Parent = offerCard,
+		Position = UDim2.fromOffset(20, 16),
+		Size = UDim2.new(1, -40, 0, 46),
+		Font = UI.HEAD,
+		TextSize = 38,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		ZIndex = 6,
+	})
+	local offerText = UI.label({
+		Parent = offerCard,
+		Position = UDim2.fromOffset(20, 66),
+		Size = UDim2.new(1, -40, 0, 26),
+		TextSize = 18,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		ZIndex = 6,
+	})
+	local offerTrack = UI.new("Frame", {
+		Parent = offerCard,
+		Position = UDim2.fromOffset(30, 106),
+		Size = UDim2.new(1, -60, 0, 8),
+		BackgroundColor3 = UI.INK,
+		ZIndex = 6,
+	}, { UI.corner(4) })
+	local offerFill = UI.new("Frame", {
+		Parent = offerTrack,
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = UI.GOLD,
+		ZIndex = 7,
+	}, { UI.corner(4) })
+	local acceptButton = button({
+		Name = "Accept",
+		Parent = offerCard,
+		Position = UDim2.fromOffset(30, 138),
+		Size = UDim2.fromOffset(212, 56),
+		BackgroundColor3 = UI.GREEN,
+		TextColor3 = UI.INK,
+		Font = UI.HEAD,
+		TextSize = 26,
+		Text = "ACCEPT",
+		ZIndex = 6,
+	})
+	local declineButton = button({
+		Name = "Decline",
+		Parent = offerCard,
+		Position = UDim2.fromOffset(258, 138),
+		Size = UDim2.fromOffset(212, 56),
+		BackgroundColor3 = UI.LINE,
+		Font = UI.HEAD,
+		TextSize = 26,
+		ZIndex = 6,
+	})
+	acceptButton.Activated:Connect(function()
+		act("accept", nil)
+	end)
+	declineButton.Activated:Connect(function()
+		act("decline", nil)
+	end)
+
+	-- Side panels share one frame style and close button.
+	local openName: string? = nil
+	local panels: { [string]: Frame } = {}
+	local closePanel: () -> ()
+	local function panel(name: string, title: string, size: Vector2): Frame
+		local frame = UI.new("Frame", {
+			Name = name,
+			Parent = stage,
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.52),
+			Size = UDim2.fromOffset(size.X, size.Y),
+			BackgroundColor3 = UI.PANEL,
+			Visible = false,
+			Active = true,
+		}, { UI.corner(12), UI.stroke(UI.LINE, 1) })
+		UI.label({
+			Parent = frame,
+			Position = UDim2.fromOffset(26, 16),
+			Size = UDim2.new(1, -120, 0, 44),
+			Font = UI.HEAD,
+			TextSize = 36,
+			Text = title,
+		})
+		button({
+			Name = "Close",
+			Parent = frame,
+			AnchorPoint = Vector2.new(1, 0),
+			Position = UDim2.new(1, -20, 0, 18),
+			Size = UDim2.fromOffset(84, 40),
+			BackgroundColor3 = UI.LINE,
+			Text = "Close",
+		}).Activated:Connect(function()
+			closePanel()
+		end)
+		panels[name] = frame
+		return frame
+	end
+	closePanel = function()
+		openName = nil
+		for _, frame in panels do
+			frame.Visible = false
+		end
+		GuiService.SelectedObject = nil
+	end
+
+	-- Friendly match
+	local friendly = panel("friendly", "FRIENDLY MATCH", Vector2.new(600, 480))
+	local list = UI.new("ScrollingFrame", {
+		Name = "List",
+		Parent = friendly,
+		Position = UDim2.fromOffset(26, 74),
+		Size = UDim2.new(1, -52, 1, -160),
+		BackgroundTransparency = 1,
+		CanvasSize = UDim2.new(),
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		ScrollBarThickness = 6,
+	}, {
+		UI.new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }),
+	})
+	local inviteOutside = button({
+		Name = "InviteToGame",
+		Parent = friendly,
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 1, -20),
+		Size = UDim2.new(1, -52, 0, 50),
+		BackgroundColor3 = Color3.fromRGB(52, 98, 180),
+		Text = "Invite friends to this game",
+	})
+	inviteOutside.Activated:Connect(function()
+		local ok, allowed = pcall(function()
+			return SocialService:CanSendGameInviteAsync(player)
+		end)
+		if ok and allowed then
+			pcall(function()
+				SocialService:PromptGameInvite(player)
+			end)
+		else
+			inviteOutside.Text = "Invites aren't available here"
+			task.delay(3, function()
+				inviteOutside.Text = "Invite friends to this game"
+			end)
+		end
+	end)
+
+	local friends: { [number]: boolean } = {}
+	local listToken = 0
+	local function fillFriendly()
+		listToken = listToken + 1
+		local token = listToken
+		for _, child in list:GetChildren() do
+			if child:IsA("GuiObject") then
+				child:Destroy()
+			end
+		end
+		local others = 0
+		for _, other in Players:GetPlayers() do
+			if other == player then
+				continue
+			end
+			others = others + 1
+			local row = UI.new("Frame", {
+				Name = other.Name,
+				Parent = list,
+				Size = UDim2.new(1, -10, 0, 58),
+				BackgroundColor3 = UI.INK,
+				LayoutOrder = if friends[other.UserId] then 0 else 1,
+			}, { UI.corner(8) })
+			local status = other:GetAttribute("Status")
+			local detail = if status == "fighting" then "In a match" elseif status == "deciding" then "Deciding on a fight" else "In the lobby"
+			if friends[other.UserId] then
+				detail = "Friend. " .. detail
+			end
+			UI.label({
+				Parent = row,
+				Position = UDim2.fromOffset(16, 8),
+				Size = UDim2.new(1, -170, 0, 22),
+				Font = UI.BOLD,
+				TextSize = 18,
+				Text = other.DisplayName,
+				TextTruncate = Enum.TextTruncate.AtEnd,
+			})
+			UI.label({
+				Parent = row,
+				Position = UDim2.fromOffset(16, 31),
+				Size = UDim2.new(1, -170, 0, 18),
+				TextSize = 14,
+				TextColor3 = UI.MUTED,
+				Text = detail,
+			})
+			local canInvite = status == "free"
+			local ask = button({
+				Name = "Challenge",
+				Parent = row,
+				AnchorPoint = Vector2.new(1, 0.5),
+				Position = UDim2.new(1, -10, 0.5, 0),
+				Size = UDim2.fromOffset(130, 40),
+				Text = if canInvite then "Challenge" else "Busy",
+				BackgroundColor3 = if canInvite then UI.RED else UI.LINE,
+			})
+			ask.Activated:Connect(function()
+				if other:GetAttribute("Status") == "free" then
+					closePanel()
+					act("invite", other.UserId)
+				end
+			end)
+			if friends[other.UserId] == nil then
+				task.spawn(function()
+					local ok, isFriend = pcall(function()
+						return player:IsFriendsWithAsync(other.UserId)
+					end)
+					friends[other.UserId] = ok and isFriend
+					if ok and isFriend and token == listToken and openName == "friendly" then
+						fillFriendly()
+					end
+				end)
+			end
+		end
+		if others == 0 then
+			UI.label({
+				Parent = list,
+				Size = UDim2.new(1, -10, 0, 60),
+				Text = "Nobody else is in this server yet. Invite a friend to play.",
+				TextWrapped = true,
+				TextSize = 17,
+				TextColor3 = UI.MUTED,
+			})
+		end
+	end
+
+	-- Shop
+	local shop = panel("shop", "BOXER SHOP", Vector2.new(1010, 520))
+	local forSale = {}
+	for _, boxer in Boxers.list() do
+		if boxer.price > 0 then
+			table.insert(forSale, boxer)
+		end
+	end
+	local buyButtons: { [string]: TextButton } = {}
+	local confirming: string? = nil
+	local function fillShop()
+		local balance = player:GetAttribute("Coins") or 0
+		for _, boxer in forSale do
+			local buy = buyButtons[boxer.id]
+			if player:GetAttribute("Owns_" .. boxer.id) then
+				buy.Text = "OWNED"
+				buy.BackgroundColor3 = UI.LINE
+			elseif confirming == boxer.id then
+				buy.Text = "CONFIRM " .. boxer.price .. " COINS"
+				buy.BackgroundColor3 = UI.GREEN
+			elseif balance >= boxer.price then
+				buy.Text = "BUY FOR " .. boxer.price
+				buy.BackgroundColor3 = UI.RED
+			else
+				buy.Text = (boxer.price - balance) .. " MORE COINS"
+				buy.BackgroundColor3 = UI.LINE
+			end
+		end
+	end
+	for index, boxer in forSale do
+		local accent = boxer.color:Lerp(Color3.new(1, 1, 1), 0.28)
+		local card = UI.new("Frame", {
+			Name = boxer.id,
+			Parent = shop,
+			Position = UDim2.fromOffset(26 + (index - 1) * 324, 78),
+			Size = UDim2.fromOffset(310, 414),
+			BackgroundColor3 = UI.INK,
+		}, { UI.corner(10) })
+		UI.new("Frame", {
+			Parent = card,
+			Size = UDim2.new(1, 0, 0, 10),
+			BackgroundColor3 = accent,
+		}, { UI.corner(5) })
+		UI.label({
+			Parent = card,
+			Position = UDim2.fromOffset(18, 22),
+			Size = UDim2.new(1, -36, 0, 40),
+			Font = UI.HEAD,
+			TextSize = 34,
+			Text = string.upper(boxer.name),
+		})
+		UI.label({
+			Parent = card,
+			Position = UDim2.fromOffset(18, 62),
+			Size = UDim2.new(1, -36, 0, 20),
+			TextSize = 15,
+			TextColor3 = accent,
+			Text = boxer.style,
+		})
+		UI.label({
+			Parent = card,
+			Position = UDim2.fromOffset(18, 92),
+			Size = UDim2.new(1, -36, 0, 88),
+			TextSize = 15,
+			TextWrapped = true,
+			TextYAlignment = Enum.TextYAlignment.Top,
+			Text = boxer.blurb,
+		})
+		UI.statBars(card, 188, 22, boxer, accent)
+		UI.label({
+			Parent = card,
+			Position = UDim2.fromOffset(18, 306),
+			Size = UDim2.new(1, -36, 0, 34),
+			TextSize = 14,
+			TextColor3 = UI.MUTED,
+			Text = "Best combo: " .. (Boxers.combos(boxer)[1] or "counter hits only"),
+		})
+		local buy = button({
+			Name = "Buy",
+			Parent = card,
+			Position = UDim2.new(0, 18, 1, -66),
+			Size = UDim2.new(1, -36, 0, 48),
+			Font = UI.HEAD,
+			TextSize = 22,
+		})
+		buyButtons[boxer.id] = buy
+		buy.Activated:Connect(function()
+			if player:GetAttribute("Owns_" .. boxer.id) or (player:GetAttribute("Coins") or 0) < boxer.price then
+				return
+			end
+			-- Two clicks, so a stray one never spends coins.
+			if confirming == boxer.id then
+				confirming = nil
+				act("buy", boxer.id)
+			else
+				confirming = boxer.id
+			end
+			fillShop()
+		end)
+	end
+
+	-- Notices show over every screen, matches included.
+	local noticeGui = UI.new("ScreenGui", {
+		Name = "Notices",
+		ResetOnSpawn = false,
+		IgnoreGuiInset = true,
+		DisplayOrder = 20,
+		Parent = parent,
+	})
+	local noticeStage = UI.new("Frame", {
+		Parent = noticeGui,
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.fromScale(0.5, 0),
+		Size = UDim2.fromOffset(1280, 200),
+		BackgroundTransparency = 1,
+	})
+	UI.autoScale(noticeGui, noticeStage)
+	local notice = UI.label({
+		Parent = noticeStage,
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 78),
+		Size = UDim2.fromOffset(620, 44),
+		BackgroundTransparency = 0.05,
+		BackgroundColor3 = UI.INK,
+		Font = UI.BOLD,
+		TextSize = 17,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Visible = false,
+	})
+	UI.corner(10).Parent = notice
+
+	local state: Types.LobbySnap = { queued = false, queueCount = 0, offer = nil }
+	local inMatch = false
+	local noticeToken = 0
+	local lastOffer = false
+	local offerSpan = 1
+	local screen = {}
+
+	local function redraw()
+		gui.Enabled = not inMatch
+		if inMatch then
+			return
+		end
+		coins.Text = (player:GetAttribute("Coins") or 0) .. " COINS"
+		local offer = state.offer
+		offerCard.Visible = offer ~= nil
+		if offer then
+			if not lastOffer then
+				closePanel()
+				offerSpan = math.max(1, offer.expires - workspace:GetServerTimeNow())
+				focus(if offer.accepted then declineButton else acceptButton)
+			end
+			offerTitle.Text = if offer.kind == "queue" then "FIGHT FOUND" else "FRIENDLY MATCH"
+			if offer.accepted then
+				offerText.Text = "Waiting for " .. offer.otherName .. " to accept"
+			elseif offer.kind == "queue" then
+				offerText.Text = "You're matched with "
+					.. offer.otherName
+					.. (if offer.otherAccepted then ", who has accepted" else "")
+			else
+				offerText.Text = offer.otherName .. " wants to fight you"
+			end
+			acceptButton.Visible = not offer.accepted
+			declineButton.Text = if offer.accepted then "CANCEL" else "DECLINE"
+			declineButton.Position = if offer.accepted then UDim2.fromOffset(144, 138) else UDim2.fromOffset(258, 138)
+		elseif lastOffer then
+			GuiService.SelectedObject = nil
+		end
+		lastOffer = offer ~= nil
+
+		banner.Visible = state.queued and offer == nil
+		banner.Text = if state.queueCount > 1
+			then "In the queue with " .. (state.queueCount - 1) .. " more. Finding your fight."
+			else "In the queue. Waiting for another boxer to step in."
+		if openName == "shop" then
+			fillShop()
+		end
+	end
+
+	function screen.setState(given: Types.LobbySnap)
+		state = given
+		redraw()
+	end
+
+	function screen.setInMatch(value: boolean)
+		if value ~= inMatch then
+			inMatch = value
+			closePanel()
+			redraw()
+		end
+	end
+
+	function screen.open(name: string)
+		if inMatch or not panels[name] then
+			return
+		end
+		closePanel()
+		openName = name
+		confirming = nil
+		if name == "friendly" then
+			fillFriendly()
+			focus(inviteOutside)
+		else
+			fillShop()
+			focus(buyButtons[forSale[1].id])
+		end
+		panels[name].Visible = true
+	end
+
+	function screen.notice(message: string)
+		noticeToken = noticeToken + 1
+		local token = noticeToken
+		notice.Text = message
+		notice.Visible = true
+		task.delay(4, function()
+			if token == noticeToken then
+				notice.Visible = false
+			end
+		end)
+	end
+
+	function screen.step()
+		local offer = state.offer
+		if offer and not inMatch then
+			local left = offer.expires - workspace:GetServerTimeNow()
+			offerFill.Size = UDim2.fromScale(math.clamp(left / offerSpan, 0, 1), 1)
+		end
+	end
+
+	player.AttributeChanged:Connect(redraw)
+	local function playersChanged()
+		if openName == "friendly" then
+			fillFriendly()
+		end
+	end
+	local function watch(other: Player)
+		if other ~= player then
+			other:GetAttributeChangedSignal("Status"):Connect(playersChanged)
+		end
+	end
+	for _, other in Players:GetPlayers() do
+		watch(other)
+	end
+	Players.PlayerAdded:Connect(function(other)
+		watch(other)
+		playersChanged()
+	end)
+	Players.PlayerRemoving:Connect(function()
+		task.defer(playersChanged)
+	end)
+	redraw()
+
+	return screen
+end
+
+return LobbyUI

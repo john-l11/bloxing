@@ -1,7 +1,5 @@
 --!strict
 
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -39,11 +37,33 @@ type Result = {
 }
 
 type Remotes = {
-	CombatInput: RemoteEvent,
-	SelectBoxer: RemoteEvent,
-	GetUpPress: RemoteEvent,
 	Snapshot: RemoteEvent,
 	Hit: RemoteEvent,
+}
+
+-- One match in one ring. The Director creates it, feeds it input and heartbeats, and is told when it ends.
+export type Options = {
+	mode: string, -- "queue", "friendly", "cpu" or "training"
+	players: { Player },
+	origin: Vector3,
+	aiId: number, -- Unique per ring. Clients find fighters by id.
+	owns: (Player, string) -> boolean,
+	-- Pays out and returns what each player earned.
+	onResult: (winnerId: number, draw: boolean) -> { [number]: number },
+	onClosed: (notice: string?) -> (),
+}
+
+local DUMMY_MODES = { stand = true, guard = true, afterhit = true, jab = true, cpu = true }
+
+-- Frame meter letters. See Types.MeterSnap.
+local METER_CODE = {
+	idle = "i",
+	windup = "s",
+	active = "a",
+	recover = "r",
+	hitstun = "h",
+	blockstun = "b",
+	block = "g",
 }
 
 local EMPTY_INPUT: Input = {
@@ -197,10 +217,16 @@ local function waitForCharacter(player: Player): Model?
 	return found
 end
 
-function MatchService.new(remotes: Remotes)
+function MatchService.new(remotes: Remotes, options: Options)
 	local self = setmetatable({}, MatchService)
 	self.remotes = remotes
+	self.options = options
+	self.mode = options.mode
+	self.players = table.clone(options.players)
+	self.origin = options.origin
+	self.closed = false
 	self.phase = "select"
+	self.selectUntil = if #options.players > 1 then os.clock() + Config.SELECT_SECONDS else math.huge
 	self.fighters = {} :: { Combat.Fighter }
 	self.picks = {} :: { [number]: string }
 	self.inputs = {} :: { [number]: Input }
@@ -210,6 +236,7 @@ function MatchService.new(remotes: Remotes)
 	self.frameAccum = 0
 	self.snapshotAccum = 0
 	self.result = nil :: Result?
+	self.rewards = {} :: { [number]: number }
 	self.resultUntil = 0
 	self.getUp = nil :: GetUp?
 	self.exchange = nil :: Combat.HitEvent?
@@ -217,7 +244,18 @@ function MatchService.new(remotes: Remotes)
 	self.message = ""
 	self.messageUntil = 0
 	self.lastAttackerId = 0
+	self.combo = nil :: Types.ComboSnap?
+	self.comboUntil = 0
+	self.bestCombo = 0
+	self.dummy = "stand"
+	self.dummyHitAt = -math.huge
+	self.meter = {} :: { [number]: { string } }
+	self.meterQuiet = 0
 	return self
+end
+
+function MatchService:spawnCFrame(index: number): CFrame
+	return CFrame.new(self.origin) * Ring.spawnCFrame(index)
 end
 
 function MatchService:fighterById(userId: number): Combat.Fighter?
@@ -238,31 +276,11 @@ function MatchService:other(fighter: Combat.Fighter): Combat.Fighter?
 	return nil
 end
 
-function MatchService:isFighting(player: Player): boolean
-	return self:fighterById(player.UserId) ~= nil and self.phase ~= "select" and self.phase ~= "end"
-end
-
-function MatchService:placeLobby(player: Player)
-	local character = player.Character
-	if not character then
-		return
-	end
-	local root = character:FindFirstChild("HumanoidRootPart")
-	if not root or not root:IsA("BasePart") then
-		return
-	end
-	local index = 1
-	for i, other in Players:GetPlayers() do
-		if other == player then
-			index = i
-		end
-	end
-	character:PivotTo(Ring.lobbyCFrame(((index - 1) % 2) + 1))
-end
-
 function MatchService:broadcast()
-	for _, player in Players:GetPlayers() do
-		self.remotes.Snapshot:FireClient(player, self:build(player))
+	for _, player in self.players do
+		if player.Parent then
+			self.remotes.Snapshot:FireClient(player, self:build(player))
+		end
 	end
 end
 
@@ -328,6 +346,7 @@ function MatchService:build(player: Player): Snapshot
 			oppStamina = if opponent then opponent.stamina else 0,
 			yourName = if you then you.displayName else player.DisplayName,
 			oppName = if opponent then opponent.displayName else "Opponent",
+			reward = self.rewards[player.UserId] or 0,
 		}
 	end
 
@@ -337,14 +356,27 @@ function MatchService:build(player: Player): Snapshot
 	end
 
 	local opponentReady = false
-	for _, other in Players:GetPlayers() do
+	for _, other in self.players do
 		if other ~= player and self.picks[other.UserId] ~= nil then
 			opponentReady = true
 		end
 	end
 
+	local meter = nil
+	if self.mode == "training" and you and opponent then
+		meter = {
+			you = table.concat(self.meter[you.userId] or {}),
+			opponent = table.concat(self.meter[opponent.userId] or {}),
+		}
+	end
+
 	return {
 		phase = self.phase,
+		mode = self.mode,
+		origin = self.origin,
+		selectLeft = if self.phase == "select" and self.selectUntil < math.huge
+			then math.max(0, self.selectUntil - os.clock())
+			else 0,
 		serverTime = workspace:GetServerTimeNow(),
 		timeLeft = math.max(0, self.timeLeft),
 		message = if os.clock() <= self.messageUntil then self.message else "",
@@ -354,10 +386,14 @@ function MatchService:build(player: Player): Snapshot
 		picked = self.picks[player.UserId] or "",
 		waiting = self.phase == "select" and self.picks[player.UserId] ~= nil,
 		opponentReady = opponentReady,
-		players = #Players:GetPlayers(),
+		players = #self.players,
 		getUp = getUp,
 		exchange = exchange,
 		result = result,
+		combo = if self.combo and os.clock() < self.comboUntil then self.combo else nil,
+		meter = meter,
+		dummy = self.dummy,
+		bestCombo = self.bestCombo,
 	}
 end
 
@@ -373,6 +409,7 @@ function MatchService:finish(winner: Combat.Fighter?, reason: string, draw: bool
 		reason = reason,
 		draw = draw,
 	}
+	self.rewards = self.options.onResult(if winner then winner.userId else 0, draw)
 	self.resultUntil = os.clock() + Config.RESULT_SECONDS
 	for _, fighter in self.fighters do
 		if fighter.humanoid.Parent then
@@ -386,33 +423,23 @@ function MatchService:finish(winner: Combat.Fighter?, reason: string, draw: bool
 	self:broadcast()
 end
 
-function MatchService:cleanup()
+function MatchService:removeAI()
 	for _, fighter in self.fighters do
 		if fighter.isAI and fighter.model.Parent then
 			fighter.model:Destroy()
 		end
 	end
-	self.fighters = {}
-	self.anims = {}
-	self.picks = {}
-	self.result = nil
-	self.exchange = nil
-	self.getUp = nil
-	self.phase = "select"
-	self.message = ""
-	for _, player in Players:GetPlayers() do
-		self:placeLobby(player)
-		local character = player.Character
-		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-		if character then
-			strip(character)
-		end
-		if humanoid then
-			humanoid.WalkSpeed = 16
-			humanoid.PlatformStand = false
-		end
+end
+
+-- Ends the match for good. The Director sends the players back to the lobby.
+function MatchService:close(notice: string?)
+	if self.closed then
+		return
 	end
-	self:broadcast()
+	self.closed = true
+	self:removeAI()
+	self.fighters = {}
+	self.options.onClosed(notice)
 end
 
 function MatchService:makeAI(template: Model, boxer: Boxers.Boxer): Combat.Fighter?
@@ -434,18 +461,35 @@ function MatchService:makeAI(template: Model, boxer: Boxers.Boxer): Combat.Fight
 	pcall(function()
 		root:SetNetworkOwner(nil)
 	end)
-	prepare(model, boxer, -1)
-	model:PivotTo(Ring.spawnCFrame(2))
+	local aiId = self.options.aiId
+	prepare(model, boxer, aiId)
+	model:PivotTo(self:spawnCFrame(2))
 	local anims = loadAnims(humanoid)
 	if anims then
-		self.anims[-1] = anims
+		self.anims[aiId] = anims
 	end
-	local fighter = Combat.newFighter(model, boxer, -1, boxer.name, true)
+	local fighter = Combat.newFighter(model, boxer, aiId, if self.mode == "training" then "Dummy" else boxer.name, true)
 	return fighter
 end
 
-function MatchService:start(humans: { Player }, solo: boolean)
-	if self.phase ~= "select" then
+function MatchService:rivalFor(boxerId: string): Boxers.Boxer
+	if self.mode == "training" then
+		-- Grey gloves, so the dummy never looks like your own boxer.
+		local dummy = table.clone(Boxers.get(Config.DEFAULT_BOXER) :: Boxers.Boxer)
+		dummy.color = Color3.fromRGB(120, 122, 130)
+		return dummy
+	end
+	local rivals = {}
+	for _, boxer in Boxers.list() do
+		if boxer.id ~= boxerId then
+			table.insert(rivals, boxer)
+		end
+	end
+	return rivals[math.random(#rivals)]
+end
+
+function MatchService:start()
+	if self.phase ~= "select" or self.closed then
 		return
 	end
 	self.phase = "starting"
@@ -453,68 +497,57 @@ function MatchService:start(humans: { Player }, solo: boolean)
 	self.messageUntil = os.clock() + 6
 	self:broadcast()
 
+	-- Fresh characters every time, so nothing carries over from the lobby or the last round.
 	local spawned: { Combat.Fighter } = {}
-	for index, player in humans do
+	for index, player in self.players do
 		local boxer = Boxers.get(self.picks[player.UserId] or "")
 		local character = waitForCharacter(player)
+		if self.closed then
+			return
+		end
 		if not boxer or not character then
-			self.phase = "select"
-			self.message = ""
-			for _, other in Players:GetPlayers() do
-				self:placeLobby(other)
-			end
-			self:broadcast()
+			self:close("The match was called off.")
 			return
 		end
 		prepare(character, boxer, player.UserId)
-		character:PivotTo(Ring.spawnCFrame(index))
+		character:PivotTo(self:spawnCFrame(index))
 		table.insert(spawned, Combat.newFighter(character, boxer, player.UserId, player.DisplayName, false))
 	end
 
-	if solo then
-		local rivalId = "swarmer"
-		local playerBoxer = spawned[1].boxer.id
-		if playerBoxer == "swarmer" then
-			rivalId = "outboxer"
-		elseif playerBoxer == "slugger" then
-			rivalId = "swarmer"
-		end
-		local rival = Boxers.get(rivalId)
-		if rival then
-			local ai = self:makeAI(spawned[1].model, rival)
-			if ai then
-				table.insert(spawned, ai)
-			end
+	if #self.players == 1 then
+		local ai = self:makeAI(spawned[1].model, self:rivalFor(spawned[1].boxer.id))
+		if ai then
+			table.insert(spawned, ai)
 		end
 	end
+	self.fighters = spawned
 
 	-- Loading yields, so someone may have left since they were spawned.
-	local everyoneHere = true
-	for _, player in humans do
+	local everyoneHere = #spawned == 2
+	for _, player in self.players do
 		if not player.Parent then
 			everyoneHere = false
 		end
 	end
-	if #spawned < 2 or not everyoneHere then
-		self.fighters = spawned
-		self:cleanup()
+	if not everyoneHere then
+		self:close("The other player left.")
 		return
 	end
 	for _, fighter in spawned do
 		self:clearAttack(fighter)
 	end
 
-	self.fighters = spawned
 	self.timeLeft = Config.ROUND_SECONDS
 	self.frameAccum = 0
 	self.intro = Config.INTRO_SECONDS
 	self.phase = "intro"
-	self.message = "FIGHT"
+	self.message = if self.mode == "training" then "TRAINING" else "FIGHT"
 	self.messageUntil = os.clock() + Config.INTRO_SECONDS
 	self.exchange = nil
 	self.getUp = nil
-	local names = spawned[1].displayName .. " vs " .. spawned[2].displayName
-	print("[Bloxing] " .. names)
+	self.combo = nil
+	self.meter = {}
+	print("[Bloxing] " .. self.mode .. ": " .. spawned[1].displayName .. " vs " .. spawned[2].displayName)
 	self:broadcast()
 end
 
@@ -525,38 +558,52 @@ function MatchService:clearAttack(fighter: Combat.Fighter)
 	end
 end
 
-function MatchService:onSelect(player: Player, boxerId: string, mode: string)
-	if self.phase ~= "select" then
-		return
-	end
-	if not Boxers.get(boxerId) then
+function MatchService:onSelect(player: Player, boxerId: string)
+	if self.phase ~= "select" or not Boxers.get(boxerId) or not self.options.owns(player, boxerId) then
 		return
 	end
 	self.picks[player.UserId] = boxerId
-	if not self.inputs[player.UserId] then
-		self.inputs[player.UserId] = {
-			attack = nil,
-			block = false,
-			stepDir = Vector3.zero,
-		}
-	end
-
-	if mode == "solo" or #Players:GetPlayers() < 2 then
-		self:start({ player }, true)
-		return
-	end
-
-	local ready: { Player } = {}
-	for _, other in Players:GetPlayers() do
-		if self.picks[other.UserId] then
-			table.insert(ready, other)
+	for _, other in self.players do
+		if not self.picks[other.UserId] then
+			self:broadcast()
+			return
 		end
 	end
-	if #ready >= 2 then
-		self:start({ ready[1], ready[2] }, false)
-	else
-		self:broadcast()
+	self:start()
+end
+
+-- Leaving is only free when nobody else is in the match.
+function MatchService:onLeave()
+	if #self.players == 1 and (self.phase == "select" or self.mode == "training") then
+		self:close(nil)
 	end
+end
+
+function MatchService:onTraining(action: string, value: any)
+	if self.mode ~= "training" or self.phase ~= "fight" then
+		return
+	end
+	if action == "dummy" and type(value) == "string" and DUMMY_MODES[value] then
+		self.dummy = value
+	elseif action == "reset" then
+		for index, fighter in self.fighters do
+			fighter.model:PivotTo(self:spawnCFrame(index))
+			fighter.stamina = fighter.boxer.maxStamina
+			Combat.forceIdle(fighter)
+			self:clearAttack(fighter)
+		end
+		self.combo = nil
+		self.meter = {}
+	elseif action == "boxer" then
+		self:removeAI()
+		self.fighters = {}
+		self.picks = {}
+		self.combo = nil
+		self.bestCombo = 0
+		self.meter = {}
+		self.phase = "select"
+	end
+	self:broadcast()
 end
 
 function MatchService:onInput(player: Player, payload: any)
@@ -684,11 +731,94 @@ function MatchService:beginDown(fighter: Combat.Fighter)
 	self:broadcast()
 end
 
+function MatchService:dummyInput(fighter: Combat.Fighter, other: Combat.Fighter): Input
+	local input: Input = { attack = nil, block = false, stepDir = Vector3.zero }
+	if self.dummy == "cpu" then
+		return FighterAI.decide(fighter, other, Config.FRAME)
+	elseif self.dummy == "guard" then
+		input.block = true
+	elseif self.dummy == "afterhit" then
+		-- Guards the moment it can, so anything that still lands was a true combo.
+		input.block = os.clock() - self.dummyHitAt < 1.2
+	elseif self.dummy == "jab" and fighter.state == "idle" then
+		fighter.nextThink = fighter.nextThink - Config.FRAME
+		if fighter.nextThink <= 0 then
+			fighter.nextThink = 0.9
+			input.attack = "jab"
+		end
+	end
+	return input
+end
+
 function MatchService:inputFor(fighter: Combat.Fighter, other: Combat.Fighter): Input
 	if fighter.isAI then
+		if self.mode == "training" then
+			return self:dummyInput(fighter, other)
+		end
 		return FighterAI.decide(fighter, other, Config.FRAME)
 	end
 	return self.inputs[fighter.userId] or EMPTY_INPUT
+end
+
+function MatchService:countCombo(event: Combat.HitEvent, wasStunned: boolean)
+	if event.blocked then
+		return
+	end
+	local combo = self.combo
+	if wasStunned and combo and combo.attackerId == event.attackerId then
+		combo.hits = combo.hits + 1
+		combo.damage = combo.damage + event.damage
+	else
+		combo = { attackerId = event.attackerId, hits = 1, damage = event.damage }
+		self.combo = combo
+	end
+	self.comboUntil = os.clock() + Config.COMBO_HOLD
+	if combo.hits >= 2 and event.attackerId ~= self.options.aiId then
+		self.bestCombo = math.max(self.bestCombo, combo.damage)
+	end
+end
+
+-- Nobody runs out of stamina in training. The dummy's bar refills once it is out of a combo.
+function MatchService:restoreTraining()
+	for _, fighter in self.fighters do
+		if not fighter.isAI or fighter.state == "idle" or fighter.state == "block" then
+			if not fighter.isAI or os.clock() > self.comboUntil then
+				fighter.stamina = fighter.boxer.maxStamina
+			end
+		end
+		fighter.stamina = math.max(1, fighter.stamina)
+		fighter.gassedSelf = false
+	end
+end
+
+function MatchService:recordMeter(a: Combat.Fighter, b: Combat.Fighter)
+	local codeA = METER_CODE[a.state] or "i"
+	local codeB = METER_CODE[b.state] or "i"
+	-- A guard alone is not worth recording, only what it runs into.
+	local quiet = (codeA == "i" or codeA == "g") and (codeB == "i" or codeB == "g")
+	if quiet then
+		self.meterQuiet = self.meterQuiet + 1
+		if self.meterQuiet > 12 then
+			return
+		end
+	else
+		-- After a pause the next exchange starts a fresh meter.
+		if self.meterQuiet > 12 then
+			self.meter = {}
+		end
+		self.meterQuiet = 0
+	end
+	for fighter, code in { [a] = codeA, [b] = codeB } do
+		local row = self.meter[fighter.userId]
+		if not row then
+			row = {}
+			self.meter[fighter.userId] = row
+		end
+		table.insert(row, code)
+		if #row > Config.METER_FRAMES then
+			table.remove(row, 1)
+		end
+	end
 end
 
 function MatchService:stepFrame(): boolean
@@ -717,6 +847,8 @@ function MatchService:stepFrame(): boolean
 		self.inputs[b.userId].attack = nil
 	end
 
+	local stunnedA = a.state == "hitstun"
+	local stunnedB = b.state == "hitstun"
 	local events: { Combat.HitEvent } = {}
 	local aHit = wantsA and Combat.canConnect(a, b)
 	local bHit = wantsB and Combat.canConnect(b, a)
@@ -724,11 +856,16 @@ function MatchService:stepFrame(): boolean
 		local event = Combat.resolve(a, b)
 		table.insert(events, event)
 		self.lastAttackerId = a.userId
+		self:countCombo(event, stunnedB)
+		if b.isAI then
+			self.dummyHitAt = os.clock()
+		end
 	end
 	if bHit then
 		local event = Combat.resolve(b, a)
 		table.insert(events, event)
 		self.lastAttackerId = b.userId
+		self:countCombo(event, stunnedA)
 	end
 	if #events == 2 then
 		local stunA = a.pendingStun
@@ -744,8 +881,18 @@ function MatchService:stepFrame(): boolean
 		self.exchange = events[#events]
 		self.exchangeUntil = os.clock() + Config.EXCHANGE_TIME
 		for _, event in events do
-			self.remotes.Hit:FireAllClients(event)
+			for _, player in self.players do
+				if player.Parent then
+					self.remotes.Hit:FireClient(player, event)
+				end
+			end
 		end
+	end
+
+	if self.mode == "training" then
+		self:recordMeter(a, b)
+		self:restoreTraining()
+		return true
 	end
 
 	local dropping: { Combat.Fighter } = {}
@@ -788,7 +935,7 @@ function MatchService:applyAI(fighter: Combat.Fighter, other: Combat.Fighter, dt
 	local speed = Combat.walkSpeed(fighter, self.phase)
 	fighter.humanoid.WalkSpeed = speed
 	local direction = Vector3.zero
-	if self.phase == "fight" then
+	if self.phase == "fight" and (self.mode ~= "training" or self.dummy == "cpu") then
 		direction = FighterAI.moveDirection(fighter, other)
 	end
 	fighter.humanoid:Move(direction, false)
@@ -799,9 +946,9 @@ function MatchService:applyAI(fighter: Combat.Fighter, other: Combat.Fighter, dt
 		local step = math.min(fighter.dashLeft, (fighter.boxer.stepDistance / duration) * dt)
 		local nextPos = fighter.root.Position + fighter.stepDir * step
 		nextPos = Vector3.new(
-			math.clamp(nextPos.X, -Config.RING_LIMIT, Config.RING_LIMIT),
+			math.clamp(nextPos.X, self.origin.X - Config.RING_LIMIT, self.origin.X + Config.RING_LIMIT),
 			nextPos.Y,
-			math.clamp(nextPos.Z, -Config.RING_LIMIT, Config.RING_LIMIT)
+			math.clamp(nextPos.Z, self.origin.Z - Config.RING_LIMIT, self.origin.Z + Config.RING_LIMIT)
 		)
 		fighter.root.CFrame = flatLook(nextPos, other.root.Position)
 		fighter.dashLeft = fighter.dashLeft - step
@@ -830,30 +977,14 @@ function MatchService:applyAI(fighter: Combat.Fighter, other: Combat.Fighter, dt
 	end
 end
 
-function MatchService:containSpectators()
-	for _, player in Players:GetPlayers() do
-		if self:fighterById(player.UserId) then
-			continue
-		end
-		local character = player.Character
-		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-		local root = character and character:FindFirstChild("HumanoidRootPart")
-		if humanoid and self.phase ~= "select" then
-			humanoid.WalkSpeed = 0
-		end
-		if root and root:IsA("BasePart") and self.phase ~= "select" then
-			local p = root.Position
-			if math.abs(p.X) < 20 and math.abs(p.Z) < 20 then
-				self:placeLobby(player)
-			end
-		end
-	end
-end
-
 function MatchService:heartbeat(dt: number)
+	if self.closed then
+		return
+	end
 	if self.phase == "end" then
 		if os.clock() >= self.resultUntil then
-			self:cleanup()
+			self:close(nil)
+			return
 		end
 		self.snapshotAccum = self.snapshotAccum + dt
 		if self.snapshotAccum >= Config.SNAPSHOT_DT then
@@ -867,10 +998,26 @@ function MatchService:heartbeat(dt: number)
 	if self.phase == "intro" or self.phase == "fight" or self.phase == "getup" then
 		for _, fighter in self.fighters do
 			if not fighter.root:IsDescendantOf(workspace) or fighter.humanoid.Health <= 0 then
-				self:finish(self:other(fighter), "Walkover", false)
+				if self.mode == "training" then
+					self:close(nil)
+				else
+					self:finish(self:other(fighter), "Walkover", false)
+				end
 				return
 			end
 		end
+	end
+
+	if self.phase == "select" and os.clock() >= self.selectUntil then
+		for _, player in self.players do
+			if not self.picks[player.UserId] then
+				self.picks[player.UserId] = Config.DEFAULT_BOXER
+			end
+		end
+		task.spawn(function()
+			self:start()
+		end)
+		return
 	end
 
 	if self.phase == "intro" then
@@ -881,7 +1028,7 @@ function MatchService:heartbeat(dt: number)
 		end
 	end
 
-	if self.phase == "fight" or self.phase == "getup" then
+	if self.mode ~= "training" and (self.phase == "fight" or self.phase == "getup") then
 		self.timeLeft = self.timeLeft - dt
 		if self.timeLeft <= 0 then
 			self:decide()
@@ -937,8 +1084,6 @@ function MatchService:heartbeat(dt: number)
 		end
 	end
 
-	self:containSpectators()
-
 	self.snapshotAccum = self.snapshotAccum + dt
 	if self.snapshotAccum >= Config.SNAPSHOT_DT then
 		self.snapshotAccum = 0
@@ -947,63 +1092,23 @@ function MatchService:heartbeat(dt: number)
 end
 
 function MatchService:playerRemoving(player: Player)
-	self.picks[player.UserId] = nil
-	self.inputs[player.UserId] = nil
-	if self.phase == "select" or self.phase == "end" or self.phase == "starting" then
+	local index = table.find(self.players, player)
+	if index then
+		table.remove(self.players, index)
+	end
+	if self.phase == "end" then
+		if #self.players == 0 then
+			self:close(nil)
+		end
+		return
+	end
+	-- Nobody left, or the fight had not begun.
+	if #self.players == 0 or #self.fighters < 2 then
+		self:close("The other player left.")
 		return
 	end
 	local leaver = self:fighterById(player.UserId)
-	if not leaver then
-		return
-	end
-	local winner = self:other(leaver)
-	self:finish(winner, "Walkover", false)
-end
-
-function MatchService:run()
-	local remotes = self.remotes
-	remotes.SelectBoxer.OnServerEvent:Connect(function(player, boxerId, mode)
-		if type(boxerId) ~= "string" then
-			return
-		end
-		local pickMode = if mode == "solo" then "solo" else "queue"
-		self:onSelect(player, boxerId, pickMode)
-	end)
-	remotes.CombatInput.OnServerEvent:Connect(function(player, payload)
-		self:onInput(player, payload)
-	end)
-	remotes.GetUpPress.OnServerEvent:Connect(function(player)
-		self:onGetUp(player)
-	end)
-
-	Players.PlayerRemoving:Connect(function(player)
-		self:playerRemoving(player)
-	end)
-
-	local function hook(player: Player)
-		player.CharacterAdded:Connect(function()
-			task.defer(function()
-				if self.phase == "select" then
-					self:placeLobby(player)
-				end
-			end)
-		end)
-		if player.Character and self.phase == "select" then
-			self:placeLobby(player)
-		end
-	end
-
-	Players.PlayerAdded:Connect(hook)
-	for _, player in Players:GetPlayers() do
-		hook(player)
-	end
-
-	RunService.Heartbeat:Connect(function(dt)
-		self:heartbeat(dt)
-	end)
-
-	self:broadcast()
-	print("[Bloxing] Ring is up")
+	self:finish(if leaver then self:other(leaver) else nil, "Walkover", false)
 end
 
 return MatchService

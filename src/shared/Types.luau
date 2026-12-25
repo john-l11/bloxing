@@ -47,10 +47,29 @@ export type ResultSnap = {
 	oppStamina: number,
 	yourName: string,
 	oppName: string,
+	reward: number,
+}
+
+export type ComboSnap = {
+	attackerId: number,
+	hits: number,
+	damage: number,
+}
+
+-- One character per frame: i idle, s startup, a active, r recovery, h hitstun, b blockstun, g guard.
+export type MeterSnap = {
+	you: string,
+	opponent: string,
 }
 
 export type Snapshot = {
 	phase: string,
+	-- "queue", "friendly", "cpu" or "training"
+	mode: string,
+	-- Center of the ring this match is in.
+	origin: Vector3,
+	-- Seconds left to pick a boxer. 0 means no limit.
+	selectLeft: number,
 	serverTime: number,
 	timeLeft: number,
 	message: string,
@@ -64,6 +83,26 @@ export type Snapshot = {
 	getUp: GetUpSnap?,
 	exchange: ExchangeSnap?,
 	result: ResultSnap?,
+	combo: ComboSnap?,
+	-- Training only
+	meter: MeterSnap?,
+	dummy: string,
+	bestCombo: number,
+}
+
+-- What the lobby shows a player who is not in a match.
+export type OfferSnap = {
+	kind: string,
+	otherName: string,
+	expires: number,
+	accepted: boolean,
+	otherAccepted: boolean,
+}
+
+export type LobbySnap = {
+	queued: boolean,
+	queueCount: number,
+	offer: OfferSnap?,
 }
 
 return {}

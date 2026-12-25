@@ -17,6 +17,21 @@ local Config = {
 	EXCHANGE_TIME = 1.15,
 	-- How far into a wind-up the CPU has to be shown before it can counter it.
 	AI_REACTION_FRAMES = 12,
+
+	SELECT_SECONDS = 25,
+	QUEUE_ACCEPT_SECONDS = 12,
+	INVITE_SECONDS = 20,
+	COMBO_HOLD = 1.6,
+	METER_FRAMES = 72,
+
+	DEFAULT_BOXER = "allrounder",
+	STARTING_COINS = 100,
+	-- Coins paid when a fight ends. Friendlies pay little, so trading wins with a friend is slow.
+	REWARDS = {
+		queue = { win = 100, loss = 40 },
+		cpu = { win = 45, loss = 15 },
+		friendly = { win = 20, loss = 20 },
+	},
 }
 
 return Config

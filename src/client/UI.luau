@@ -2,6 +2,10 @@
 
 -- Small helpers and the palette shared by every screen.
 
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Boxers = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Boxers"))
+
 local UI = {}
 
 UI.INK = Color3.fromRGB(16, 15, 19)
@@ -65,6 +69,47 @@ function UI.stroke(color: Color3, thickness: number): UIStroke
 		Thickness = thickness,
 		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 	})
+end
+
+local function statBar(parent: Instance, y: number, name: string, value: number, color: Color3)
+	UI.label({
+		Parent = parent,
+		Position = UDim2.fromOffset(18, y),
+		Size = UDim2.fromOffset(60, 16),
+		Text = name,
+		TextSize = 13,
+		TextColor3 = UI.MUTED,
+	})
+	UI.new("Frame", {
+		Parent = parent,
+		Position = UDim2.fromOffset(80, y + 4),
+		Size = UDim2.new(1, -98, 0, 8),
+		BackgroundColor3 = UI.PANEL:Lerp(UI.LINE, 0.5),
+	}, {
+		UI.corner(4),
+		UI.new("Frame", {
+			Size = UDim2.fromScale(math.clamp(value, 0.06, 1), 1),
+			BackgroundColor3 = color,
+		}, { UI.corner(4) }),
+	})
+end
+
+-- Five bars, each relative to the best boxer in that stat.
+function UI.statBars(parent: Instance, y: number, gap: number, boxer: Boxers.Boxer, color: Color3)
+	local reach, speed, power, chin, fastest = 0, 0, 0, 0, math.huge
+	for _, other in Boxers.list() do
+		reach = math.max(reach, other.reach)
+		speed = math.max(speed, other.walkSpeed)
+		power = math.max(power, other.moves.hook.damage)
+		-- Defense scales damage taken, so effective stamina is what matters.
+		chin = math.max(chin, other.maxStamina / other.defense)
+		fastest = math.min(fastest, other.moves.jab.startup)
+	end
+	statBar(parent, y, "Reach", boxer.reach / reach, color)
+	statBar(parent, y + gap, "Feet", boxer.walkSpeed / speed, color)
+	statBar(parent, y + gap * 2, "Hands", fastest / boxer.moves.jab.startup, color)
+	statBar(parent, y + gap * 3, "Power", boxer.moves.hook.damage / power, color)
+	statBar(parent, y + gap * 4, "Chin", (boxer.maxStamina / boxer.defense) / chin, color)
 end
 
 -- Layouts are drawn for 1280x720 and scaled to fit the real screen.

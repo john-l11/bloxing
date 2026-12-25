@@ -9,6 +9,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Boxers = require(Shared:WaitForChild("Boxers"))
 local Types = require(Shared:WaitForChild("Types"))
 
+local TrainingHUD = require(script.Parent:WaitForChild("TrainingHUD"))
 local UI = require(script.Parent:WaitForChild("UI"))
 
 type Side = {
@@ -98,7 +99,7 @@ local function updateSide(side: Side, fighter: Types.FighterSnap?, dt: number)
 	side.detail.Text = detail
 end
 
-function HUD.new(parent: Instance)
+function HUD.new(parent: Instance, act: (string, any) -> ())
 	local gui = UI.new("ScreenGui", {
 		Name = "FightHUD",
 		ResetOnSpawn = false,
@@ -165,6 +166,20 @@ function HUD.new(parent: Instance)
 		TextStrokeTransparency = 0.6,
 	})
 
+	local combo = UI.label({
+		Parent = middle,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.35),
+		Size = UDim2.fromOffset(600, 48),
+		Font = UI.HEAD,
+		TextSize = 40,
+		TextColor3 = UI.GOLD,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		TextStrokeTransparency = 0.4,
+		Visible = false,
+	})
+	local training = TrainingHUD.new(middle, act)
+
 	-- Get-up meter
 	local meter = UI.new("Frame", {
 		Parent = middle,
@@ -202,8 +217,8 @@ function HUD.new(parent: Instance)
 	local result = UI.new("Frame", {
 		Parent = middle,
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.8),
-		Size = UDim2.fromOffset(560, 214),
+		Position = UDim2.fromScale(0.5, 0.78),
+		Size = UDim2.fromOffset(560, 246),
 		BackgroundColor3 = UI.PANEL,
 		BackgroundTransparency = 0.05,
 		Visible = false,
@@ -241,6 +256,12 @@ function HUD.new(parent: Instance)
 	local nameRow = resultRow(108)
 	local hitsRow = resultRow(138)
 	local staminaRow = resultRow(168)
+	local rewardRow = resultRow(202)
+	rewardRow[1].Text = ""
+	rewardRow[3].Text = ""
+	local rewardLabel = rewardRow[2]
+	rewardLabel.TextColor3 = UI.GOLD
+	rewardLabel.Font = UI.BOLD
 
 	-- Touch buttons keep a fixed size: scaling them down makes them too small for thumbs.
 	local touch = UI.new("Frame", {
@@ -287,7 +308,7 @@ function HUD.new(parent: Instance)
 	}, { UI.corner(10) })
 	buttons.getUp = getUpButton
 
-	local hud = { buttons = buttons }
+	local hud = { buttons = buttons, training = training.run }
 
 	local function showResult(snap: Types.Snapshot)
 		local info = snap.result
@@ -307,6 +328,7 @@ function HUD.new(parent: Instance)
 			resultTitle.TextColor3 = UI.GOLD
 		end
 		resultReason.Text = info.reason
+		rewardLabel.Text = if info.reward > 0 then "+" .. info.reward .. " coins" else ""
 		-- Spectators have no "you", so read both corners from the fighter list.
 		local a = snap.you or snap.fighters[1]
 		local b = if snap.you then snap.opponent else snap.fighters[2]
@@ -368,11 +390,19 @@ function HUD.new(parent: Instance)
 
 		local hasFight = #snap.fighters > 0
 		timer.Visible = hasFight
-		timer.Text = tostring(math.ceil(snap.timeLeft))
+		timer.Text = if snap.mode == "training" then "" else tostring(math.ceil(snap.timeLeft))
 		timer.TextColor3 = if snap.timeLeft <= 10 then UI.RED else UI.CREAM
 		message.Text = string.upper(snap.message)
 
+		local streak = snap.combo
+		combo.Visible = streak ~= nil and streak.hits >= 2 and snap.message == ""
+		if streak then
+			combo.Text = streak.hits .. " HIT COMBO   " .. streak.damage .. " DAMAGE"
+		end
+		training.update(snap)
+
 		local event = snap.exchange
+		exchange.Position = UDim2.fromScale(0.5, if snap.mode == "training" then 0.27 else 0.2)
 		exchange.Visible = event ~= nil and snap.phase == "fight"
 		if event then
 			local parts = { string.upper(event.moveId) }
@@ -397,7 +427,7 @@ function HUD.new(parent: Instance)
 
 		touch.Visible = input == Enum.PreferredInput.Touch and you ~= nil and snap.phase == "fight"
 		if not you then
-			hints.Text = if hasFight then "Fight in progress. You can pick a boxer when it ends." else ""
+			hints.Text = ""
 		elseif input == Enum.PreferredInput.Touch or (snap.phase ~= "fight" and snap.phase ~= "intro") then
 			hints.Text = ""
 		elseif input == Enum.PreferredInput.Gamepad then

@@ -49,6 +49,8 @@ export type Fighter = {
 	-- AI only: the last enemy move it reacted to, and whether it chose to block it.
 	readSerial: number,
 	readBlock: boolean,
+	-- Set by a clean hit, and cleared when the punch ends or is cancelled.
+	canCancel: boolean,
 }
 
 export type HitEvent = {
@@ -137,6 +139,7 @@ function Combat.newFighter(model: Model, boxer: Boxer, userId: number, displayNa
 		nextThink = 0.4,
 		readSerial = -1,
 		readBlock = false,
+		canCancel = false,
 	}
 end
 
@@ -148,6 +151,7 @@ function Combat.forceIdle(fighter: Fighter)
 	fighter.didHit = false
 	fighter.pendingStun = nil
 	fighter.dashLeft = 0
+	fighter.canCancel = false
 end
 
 function Combat.startMove(fighter: Fighter, moveId: string, stepDir: Vector3)
@@ -160,6 +164,7 @@ function Combat.startMove(fighter: Fighter, moveId: string, stepDir: Vector3)
 	fighter.move = move
 	fighter.moveId = moveId
 	fighter.serial = fighter.serial + 1
+	fighter.canCancel = false
 	fighter.didHit = false
 	fighter.frame = 0
 	fighter.pendingStun = nil
@@ -217,6 +222,10 @@ function Combat.advance(fighter: Fighter, input: Input): boolean
 		return wantsHit
 	elseif state == "recover" and fighter.move then
 		local move = fighter.move
+		if fighter.canCancel and input.attack and fighter.stamina > 0 and Boxers.canCancel(fighter.moveId, input.attack) then
+			Combat.startMove(fighter, input.attack, input.stepDir)
+			return false
+		end
 		fighter.frame = fighter.frame + 1
 		if fighter.frame <= move.recovery then
 			return false
@@ -300,6 +309,7 @@ function Combat.resolve(attacker: Fighter, defender: Fighter): HitEvent
 	if not blocking and damage > 0 then
 		attacker.hitsLanded = attacker.hitsLanded + 1
 		defender.hitsTaken = defender.hitsTaken + 1
+		attacker.canCancel = true
 	end
 
 	defender.pendingStun = {
@@ -330,6 +340,7 @@ function Combat.applyStuns(fighters: { Fighter })
 			fighter.dashLeft = 0
 			fighter.pendingStun = nil
 			fighter.didHit = false
+			fighter.canCancel = false
 		end
 	end
 end

@@ -22,41 +22,18 @@ type Card = {
 
 local SelectScreen = {}
 
-local CARD_W = 372
+local CARD_W = 292
 local CARD_H = 496
-local CARD_GAP = 24
+local CARD_GAP = 16
 
 local player = Players.LocalPlayer
-
-local function statBar(parent: Instance, y: number, name: string, value: number, color: Color3)
-	UI.label({
-		Parent = parent,
-		Position = UDim2.fromOffset(18, y),
-		Size = UDim2.fromOffset(80, 16),
-		Text = name,
-		TextSize = 13,
-		TextColor3 = UI.MUTED,
-	})
-	UI.new("Frame", {
-		Parent = parent,
-		Position = UDim2.fromOffset(100, y + 4),
-		Size = UDim2.new(1, -118, 0, 8),
-		BackgroundColor3 = UI.INK,
-	}, {
-		UI.corner(4),
-		UI.new("Frame", {
-			Size = UDim2.fromScale(math.clamp(value, 0.06, 1), 1),
-			BackgroundColor3 = color,
-		}, { UI.corner(4) }),
-	})
-end
 
 local function signed(value: number): string
 	return if value >= 0 then "+" .. value else tostring(value)
 end
 
 local function moveTable(parent: Instance, y: number, boxer: Boxers.Boxer)
-	local columns = { { 18, 90 }, { 118, 70 }, { 198, 70 }, { 278, 76 } }
+	local columns = { { 18, 60 }, { 74, 56 }, { 136, 64 }, { 206, 68 } }
 	local function row(rowY: number, cells: { string }, color: Color3, font: Enum.Font)
 		for index, text in cells do
 			UI.label({
@@ -118,7 +95,7 @@ local function fillPreview(viewport: ViewportFrame, character: Model, color: Col
 	viewport.CurrentCamera = camera
 end
 
-function SelectScreen.new(parent: Instance, onPick: (string, string) -> ())
+function SelectScreen.new(parent: Instance, onPick: (string) -> (), onBack: () -> ())
 	local gui = UI.new("ScreenGui", {
 		Name = "BoxerSelect",
 		ResetOnSpawn = false,
@@ -157,16 +134,6 @@ function SelectScreen.new(parent: Instance, onPick: (string, string) -> ())
 	local cards: { [string]: Card } = {}
 	local list = Boxers.list()
 	local selected = list[1].id
-	local reachMax, speedMax, powerMax, staminaMax, fastest = 0, 0, 0, 0, math.huge
-	for _, boxer in list do
-		reachMax = math.max(reachMax, boxer.reach)
-		speedMax = math.max(speedMax, boxer.walkSpeed)
-		powerMax = math.max(powerMax, boxer.moves.hook.damage)
-		-- Defense scales damage taken, so effective stamina is what matters.
-		staminaMax = math.max(staminaMax, boxer.maxStamina / boxer.defense)
-		fastest = math.min(fastest, boxer.moves.jab.startup)
-	end
-
 	local function highlight()
 		for id, card in cards do
 			local on = id == selected
@@ -224,24 +191,20 @@ function SelectScreen.new(parent: Instance, onPick: (string, string) -> ())
 		UI.label({
 			Parent = card,
 			Position = UDim2.fromOffset(18, 230),
-			Size = UDim2.new(1, -36, 0, 54),
+			Size = UDim2.new(1, -36, 0, 66),
 			Text = boxer.blurb,
-			TextSize = 14,
+			TextSize = 13,
 			TextWrapped = true,
 			TextYAlignment = Enum.TextYAlignment.Top,
 		})
 
-		statBar(card, 294, "Reach", boxer.reach / reachMax, accent)
-		statBar(card, 314, "Feet", boxer.walkSpeed / speedMax, accent)
-		statBar(card, 334, "Hands", fastest / boxer.moves.jab.startup, accent)
-		statBar(card, 354, "Power", boxer.moves.hook.damage / powerMax, accent)
-		statBar(card, 374, "Chin", (boxer.maxStamina / boxer.defense) / staminaMax, accent)
+		UI.statBars(card, 298, 20, boxer, accent)
 		moveTable(card, 406, boxer)
 
 		local tag = UI.label({
 			Parent = card,
 			Position = UDim2.fromOffset(12, 12),
-			Size = UDim2.fromOffset(92, 26),
+			Size = UDim2.fromOffset(118, 26),
 			BackgroundTransparency = 0,
 			BackgroundColor3 = UI.GOLD,
 			TextColor3 = UI.INK,
@@ -275,9 +238,9 @@ function SelectScreen.new(parent: Instance, onPick: (string, string) -> ())
 			SelectionOrder = 10,
 		}, { UI.corner(8) })
 	end
-	local solo = action("Solo", -145, UI.RED, UI.CREAM)
-	solo.Text = "FIGHT THE CPU"
-	local versus = action("Versus", 145, UI.CREAM, UI.INK)
+	local confirm = action("Confirm", 0, UI.RED, UI.CREAM)
+	local back = action("Back", -145, UI.LINE, UI.CREAM)
+	back.Text = "BACK TO LOBBY"
 	local status = UI.label({
 		Parent = stage,
 		Position = UDim2.fromOffset(0, 684),
@@ -287,15 +250,16 @@ function SelectScreen.new(parent: Instance, onPick: (string, string) -> ())
 		TextXAlignment = Enum.TextXAlignment.Center,
 	})
 
-	local canVersus = false
-	solo.Activated:Connect(function()
-		onPick(selected, "solo")
-	end)
-	versus.Activated:Connect(function()
-		if canVersus then
-			onPick(selected, "queue")
+	local function owns(id: string): boolean
+		return player:GetAttribute("Owns_" .. id) == true
+	end
+
+	confirm.Activated:Connect(function()
+		if owns(selected) then
+			onPick(selected)
 		end
 	end)
+	back.Activated:Connect(onBack)
 
 	highlight()
 
@@ -330,23 +294,40 @@ function SelectScreen.new(parent: Instance, onPick: (string, string) -> ())
 		end
 
 		for id, card in cards do
-			card.tag.Visible = snap.picked == id
+			local owned = owns(id)
+			local boxer = Boxers.get(id) :: Boxers.Boxer
+			card.tag.Visible = snap.picked == id or not owned
+			card.tag.Text = if owned then "LOCKED IN" else boxer.price .. " COINS"
+			card.tag.BackgroundColor3 = if owned then UI.GOLD else UI.INK
+			card.tag.TextColor3 = if owned then UI.INK else UI.GOLD
+			card.viewport.ImageTransparency = if owned then 0 else 0.55
 		end
-		canVersus = snap.players >= 2
-		versus.BackgroundTransparency = if canVersus then 0 else 0.6
-		versus.TextTransparency = if canVersus then 0 else 0.4
-		if snap.waiting then
-			versus.Text = if snap.picked == selected then "LOCKED IN" else "SWITCH BOXER"
-			status.Text = "Waiting for another player to lock in."
+
+		local usable = owns(selected)
+		confirm.BackgroundTransparency = if usable then 0 else 0.6
+		confirm.TextTransparency = if usable then 0 else 0.3
+		local solo = snap.players < 2
+		back.Visible = solo
+		confirm.Position = UDim2.new(0.5, if solo then 145 else 0, 0, 624)
+		if not usable then
+			confirm.Text = "SOLD IN THE SHOP"
+		elseif snap.waiting then
+			confirm.Text = if snap.picked == selected then "LOCKED IN" else "SWITCH BOXER"
+		elseif snap.mode == "training" then
+			confirm.Text = "START TRAINING"
 		else
-			versus.Text = "FIGHT A PLAYER"
-			if not canVersus then
-				status.Text = "Player fights need a second player in the server."
-			elseif snap.opponentReady then
-				status.Text = "Another player is locked in and waiting for a fight."
-			else
-				status.Text = "One round. Drop them, or land more punches before the bell."
-			end
+			confirm.Text = if solo then "FIGHT" else "LOCK IN"
+		end
+
+		if solo then
+			status.Text = if snap.mode == "training"
+				then "Practice against a dummy, with live frame data."
+				else "One round. Drop them, or land more punches before the bell."
+		else
+			status.Text = (if snap.waiting
+				then "Waiting for the other player."
+				elseif snap.opponentReady then "The other player is locked in."
+				else "Pick your boxer.") .. "  " .. math.ceil(snap.selectLeft) .. "s"
 		end
 	end
 

@@ -4,8 +4,6 @@
 -- Ring.luau owns everything the fighters touch. Nothing here affects gameplay.
 -- The fight camera can sit 31 studs from center, so keep anything tall outside that.
 
-local Lighting = game:GetService("Lighting")
-
 local Arena = {}
 
 local HALL_HALF = 76
@@ -77,21 +75,8 @@ local function sign(part: BasePart, face: Enum.NormalId, text: string, color: Co
 	label.Parent = gui
 end
 
-local function light()
-	Lighting.ClockTime = 0
-	Lighting.Brightness = 1
-	Lighting.Ambient = Color3.fromRGB(138, 130, 142)
-	Lighting.OutdoorAmbient = Color3.fromRGB(138, 130, 142)
-	Lighting.EnvironmentDiffuseScale = 0.2
-	Lighting.EnvironmentSpecularScale = 0.3
-end
-
 local function buildHall(folder: Instance)
-	local base = workspace:FindFirstChild("Baseplate")
-	if base and base:IsA("BasePart") then
-		base.Color = Color3.fromRGB(44, 42, 48)
-		base.Material = Enum.Material.Concrete
-	end
+	block(folder, "Floor", Vector3.new(HALL_HALF * 2 + 2, 2, HALL_HALF * 2 + 2), CFrame.new(0, -1, 0), Color3.fromRGB(44, 42, 48), Enum.Material.Concrete)
 
 	for side = 0, 3 do
 		local frame = CFrame.Angles(0, side * math.pi / 2, 0)
@@ -277,17 +262,10 @@ local function buildRingside(folder: Instance)
 	end
 end
 
-function Arena.build(): Folder
-	local existing = workspace:FindFirstChild("Arena")
-	if existing then
-		existing:Destroy()
-	end
-
-	light()
-
-	local folder = Instance.new("Folder")
+-- Both rooms are built around the world origin. The caller moves them into place and parents them.
+function Arena.build(): Model
+	local folder = Instance.new("Model")
 	folder.Name = "Arena"
-	folder.Parent = workspace
 
 	buildHall(folder)
 	buildRingside(folder)
@@ -301,6 +279,38 @@ function Arena.build(): Folder
 	end
 
 	return folder
+end
+
+-- The training gym: a plain, bright room, so nothing distracts from the frame data.
+function Arena.buildGym(): Model
+	local gym = Instance.new("Model")
+	gym.Name = "Gym"
+	local half = 44
+	local height = 26
+	block(gym, "Floor", Vector3.new(half * 2, 2, half * 2), CFrame.new(0, -1, 0), Color3.fromRGB(94, 78, 62), Enum.Material.WoodPlanks)
+	block(gym, "Ceiling", Vector3.new(half * 2, 1, half * 2), CFrame.new(0, height, 0), DARK, Enum.Material.Metal)
+	for side = 0, 3 do
+		local frame = CFrame.Angles(0, side * math.pi / 2, 0)
+		block(gym, "Wall", Vector3.new(half * 2, height, 1), frame * CFrame.new(0, height / 2, -half), Color3.fromRGB(112, 74, 60), Enum.Material.Brick)
+		block(gym, "Skirting", Vector3.new(half * 2, 3, 0.4), frame * CFrame.new(0, 1.5, -half + 0.7), STEEL, Enum.Material.Metal)
+		local board = block(gym, "Board", Vector3.new(26, 6, 0.3), frame * CFrame.new(0, 17, -half + 0.8), Color3.fromRGB(16, 15, 19), Enum.Material.SmoothPlastic)
+		decor(board)
+		sign(board, Enum.NormalId.Back, "TRAINING", GOLD)
+		for _, x in { -30, -20, 20, 30 } do
+			local bag = block(gym, "Bag", Vector3.new(6, 2.6, 2.6), frame * CFrame.new(x, 6, -half + 6) * CFrame.Angles(0, 0, math.rad(90)), RED, Enum.Material.Fabric)
+			bag.Shape = Enum.PartType.Cylinder
+			decor(block(gym, "Chain", Vector3.new(0.2, height - 9, 0.2), frame * CFrame.new(x, (height + 9) / 2, -half + 6), STEEL, Enum.Material.Metal))
+		end
+		local tube = block(gym, "Tube", Vector3.new(24, 0.4, 1), frame * CFrame.new(0, height - 0.8, -16), Color3.fromRGB(255, 244, 226), Enum.Material.Neon)
+		decor(tube)
+		local glow = Instance.new("SurfaceLight")
+		glow.Face = Enum.NormalId.Bottom
+		glow.Range = 34
+		glow.Brightness = 0.5
+		glow.Angle = 140
+		glow.Parent = tube
+	end
+	return gym
 end
 
 return Arena

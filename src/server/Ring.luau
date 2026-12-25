@@ -20,15 +20,10 @@ local function part(parent: Instance, name: string, size: Vector3, cframe: CFram
 	return piece
 end
 
-function Ring.build(): Folder
-	local existing = workspace:FindFirstChild("Ring")
-	if existing then
-		existing:Destroy()
-	end
-
-	local folder = Instance.new("Folder")
+-- Built around the world origin. The caller moves it into place and parents it.
+function Ring.build(): Model
+	local folder = Instance.new("Model")
 	folder.Name = "Ring"
-	folder.Parent = workspace
 
 	local canvas = Color3.fromRGB(214, 186, 140)
 	local apron = Color3.fromRGB(92, 62, 48)
@@ -118,8 +113,7 @@ function Ring.build(): Folder
 	spot.Color = Color3.fromRGB(255, 236, 210)
 	spot.Parent = lamp
 
-	local lobby = part(folder, "Lobby", Vector3.new(28, 1, 14), CFrame.new(0, 0.5, 30), apron, Enum.Material.WoodPlanks)
-	lobby.Name = "Lobby"
+	part(folder, "Platform", Vector3.new(28, 1, 14), CFrame.new(0, 0.5, 30), apron, Enum.Material.WoodPlanks)
 
 	return folder
 end
@@ -129,11 +123,6 @@ function Ring.spawnCFrame(index: number): CFrame
 		return CFrame.lookAt(Vector3.new(-8, 6, 0), Vector3.new(8, 6, 0))
 	end
 	return CFrame.lookAt(Vector3.new(8, 6, 0), Vector3.new(-8, 6, 0))
-end
-
-function Ring.lobbyCFrame(index: number): CFrame
-	local x = if index == 1 then -6 else 6
-	return CFrame.lookAt(Vector3.new(x, 6, 30), Vector3.new(0, 6, 0))
 end
 
 return Ring

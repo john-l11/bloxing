@@ -12,6 +12,9 @@ type Snapshot = Types.Snapshot
 
 local FighterController = {}
 
+-- Closest two boxers can stand. Any nearer and physics lifts one onto the other.
+local MIN_GAP = 2.8
+
 local player = Players.LocalPlayer
 
 local lastSerial = -1
@@ -99,11 +102,13 @@ function FighterController.update(dt: number, snap: Snapshot?)
 	if not humanoid or not root then
 		return
 	end
-	humanoid:SetStateEnabled(Enum.HumanoidStateType.Jumping, false)
 
 	local fighting = snap and (snap.phase == "intro" or snap.phase == "fight" or snap.phase == "getup" or snap.phase == "end" or snap.phase == "starting")
 	local boxing = fighting and snap ~= nil and snap.you ~= nil
 	humanoid.AutoRotate = not boxing
+	humanoid:SetStateEnabled(Enum.HumanoidStateType.Jumping, not boxing)
+	-- Otherwise walking into the other boxer climbs them.
+	humanoid:SetStateEnabled(Enum.HumanoidStateType.Climbing, not boxing)
 	if not boxing or not snap or not snap.you then
 		-- Move serials restart at 0 each match.
 		lastSerial = -1
@@ -145,18 +150,29 @@ function FighterController.update(dt: number, snap: Snapshot?)
 		local step = math.min(dashLeft, dashSpeed * dt)
 		local nextPos = root.Position + dashDir * step
 		nextPos = Vector3.new(
-			math.clamp(nextPos.X, -Config.RING_LIMIT, Config.RING_LIMIT),
+			math.clamp(nextPos.X, snap.origin.X - Config.RING_LIMIT, snap.origin.X + Config.RING_LIMIT),
 			nextPos.Y,
-			math.clamp(nextPos.Z, -Config.RING_LIMIT, Config.RING_LIMIT)
+			math.clamp(nextPos.Z, snap.origin.Z - Config.RING_LIMIT, snap.origin.Z + Config.RING_LIMIT)
 		)
 		root.CFrame = CFrame.new(nextPos) * root.CFrame.Rotation
 		dashLeft = dashLeft - step
 	end
 
-	local opponent = modelByUserId(snap.opponent and snap.opponent.userId or -999)
+	local opponent = modelByUserId(snap.opponent and snap.opponent.userId or 0)
 	local oppRoot = rootOf(opponent)
 	local focus = if oppRoot then oppRoot.Position else root.Position + root.CFrame.LookVector * 8
 	local flat = Vector3.new(focus.X - root.Position.X, 0, focus.Z - root.Position.Z)
+	if oppRoot and flat.Magnitude < MIN_GAP and snap.phase == "fight" then
+		local away = if flat.Magnitude > 0.05 then -flat.Unit else -root.CFrame.LookVector
+		local limit = Config.RING_LIMIT
+		local spot = focus + Vector3.new(away.X, 0, away.Z) * MIN_GAP
+		root.CFrame = CFrame.new(
+			math.clamp(spot.X, snap.origin.X - limit, snap.origin.X + limit),
+			root.Position.Y,
+			math.clamp(spot.Z, snap.origin.Z - limit, snap.origin.Z + limit)
+		) * root.CFrame.Rotation
+		flat = Vector3.new(focus.X - root.Position.X, 0, focus.Z - root.Position.Z)
+	end
 	if flat.Magnitude > 0.05 and snap.phase ~= "end" and you.state ~= "down" and you.state ~= "getup" then
 		root.CFrame = CFrame.lookAt(root.Position, root.Position + flat)
 	end
@@ -181,7 +197,10 @@ function FighterController.camera(snap: Snapshot?, dt: number)
 		orbiting = true
 		local angle = os.clock() * 0.08
 		current.CameraType = Enum.CameraType.Scriptable
-		current.CFrame = CFrame.lookAt(Vector3.new(math.sin(angle) * 29, 13, math.cos(angle) * 29), Vector3.new(0, 4, 0))
+		current.CFrame = CFrame.lookAt(
+			snap.origin + Vector3.new(math.sin(angle) * 29, 13, math.cos(angle) * 29),
+			snap.origin + Vector3.new(0, 4, 0)
+		)
 		return
 	end
 	if not fighting or not snap or not root then

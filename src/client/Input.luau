@@ -18,6 +18,12 @@ local ATTACKS: { [string]: { Enum.KeyCode } } = {
 	step = { Enum.KeyCode.Q, Enum.KeyCode.ButtonB },
 }
 local BLOCK_KEYS = { Enum.KeyCode.LeftShift, Enum.KeyCode.RightShift, Enum.KeyCode.ButtonL1 }
+local TRAINING: { [string]: { Enum.KeyCode } } = {
+	dummy = { Enum.KeyCode.One, Enum.KeyCode.DPadUp },
+	reset = { Enum.KeyCode.Two, Enum.KeyCode.DPadDown },
+	boxer = { Enum.KeyCode.Three, Enum.KeyCode.DPadRight },
+	leave = { Enum.KeyCode.Four, Enum.KeyCode.DPadLeft },
+}
 local GETUP_KEYS = { Enum.KeyCode.Space, Enum.KeyCode.ButtonA }
 
 local function context(name: string, parent: Instance): InputContext
@@ -72,7 +78,9 @@ function Input.start(
 	buttons: { [string]: GuiButton },
 	inFight: () -> boolean,
 	inGetUp: () -> boolean,
-	onStep: (Vector3) -> ()
+	inTraining: () -> boolean,
+	onStep: (Vector3) -> (),
+	onTraining: (string) -> ()
 )
 	local folder = Instance.new("Folder")
 	folder.Name = "Inputs"
@@ -80,6 +88,12 @@ function Input.start(
 
 	local fight = context("FightContext", folder)
 	local getUp = context("GetUpContext", folder)
+	local training = context("TrainingContext", folder)
+	for name, keys in TRAINING do
+		action(training, name, keys, nil).Pressed:Connect(function()
+			onTraining(name)
+		end)
+	end
 	local block = action(fight, "block", BLOCK_KEYS, buttons.block)
 	-- Does nothing on purpose: binding the jump keys here stops them reaching the default controls.
 	action(fight, "noJump", GETUP_KEYS, nil)
@@ -123,6 +137,10 @@ function Input.start(
 		local down = inGetUp()
 		if fight.Enabled ~= fighting then
 			fight.Enabled = fighting
+		end
+		local practicing = inTraining()
+		if training.Enabled ~= practicing then
+			training.Enabled = practicing
 		end
 		if getUp.Enabled ~= down then
 			getUp.Enabled = down
