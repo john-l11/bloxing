@@ -2,7 +2,9 @@
 
 -- Small helpers and the palette shared by every screen.
 
+local GuiService = game:GetService("GuiService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
 
 local Boxers = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Boxers"))
 
@@ -110,6 +112,39 @@ function UI.statBars(parent: Instance, y: number, gap: number, boxer: Boxers.Box
 	statBar(parent, y + gap * 2, "Hands", fastest / boxer.moves.jab.startup, color)
 	statBar(parent, y + gap * 3, "Power", boxer.moves.hook.damage / power, color)
 	statBar(parent, y + gap * 4, "Chin", (boxer.maxStamina / boxer.defense) / chin, color)
+end
+
+-- Gamepad players move between buttons, so every menu has to start with one selected.
+-- The target must already be on screen, or Roblox ignores it.
+function UI.focus(target: GuiObject?)
+	if UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
+		GuiService.SelectedObject = target
+	end
+end
+
+-- Keeps the gamepad selection inside a menu instead of wandering to whatever is behind it.
+function UI.trapFocus(frame: GuiObject)
+	frame.SelectionGroup = true
+	frame.SelectionBehaviorUp = Enum.SelectionBehavior.Stop
+	frame.SelectionBehaviorDown = Enum.SelectionBehavior.Stop
+	frame.SelectionBehaviorLeft = Enum.SelectionBehavior.Stop
+	frame.SelectionBehaviorRight = Enum.SelectionBehavior.Stop
+end
+
+-- The B button (circle on PlayStation) backs out of a menu. Turn the context on while the menu is open.
+function UI.backButton(name: string, onBack: () -> ()): InputContext
+	local context = UI.new("InputContext", { Name = name, Priority = 3000, Sink = true, Enabled = false })
+	local action = UI.new("InputAction", { Name = "back", Type = Enum.InputActionType.Bool, Parent = context })
+	UI.new("InputBinding", { KeyCode = Enum.KeyCode.ButtonB, Parent = action })
+	action.Pressed:Connect(onBack)
+	context.Parent = ReplicatedStorage
+	return context
+end
+
+-- What the connected controller calls a button: RT on Xbox, R2 on PlayStation.
+function UI.padName(key: Enum.KeyCode): string
+	local name = UserInputService:GetStringForKeyCode(key)
+	return (string.gsub(name, "^Button", ""))
 end
 
 -- Layouts are drawn for 1280x720 and scaled to fit the real screen.

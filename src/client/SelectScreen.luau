@@ -288,13 +288,11 @@ function SelectScreen.new(parent: Instance, onPick: (string, string, string) -> 
 			dropdown.list.Visible = id == slot
 			dropdown.arrow.Text = if id == slot then "▲" else "▼"
 		end
-		if UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
-			if slot then
-				local rows = dropdowns[slot].rows
-				GuiService.SelectedObject = (rows[gear[slot] or ""] or rows[""]).button
-			elseif before then
-				GuiService.SelectedObject = dropdowns[before].head.button
-			end
+		if slot then
+			local rows = dropdowns[slot].rows
+			UI.focus((rows[gear[slot] or ""] or rows[""]).button)
+		elseif before then
+			UI.focus(dropdowns[before].head.button)
 		end
 	end
 	backdrop.Activated:Connect(function()
@@ -378,6 +376,7 @@ function SelectScreen.new(parent: Instance, onPick: (string, string, string) -> 
 			Visible = false,
 			ZIndex = 10,
 		}, { UI.corner(10), UI.stroke(UI.GOLD, 2) })
+		UI.trapFocus(frame)
 		local rows: { [string]: Option } = {}
 		for row, id in ids do
 			rows[id] = option({
@@ -489,6 +488,19 @@ function SelectScreen.new(parent: Instance, onPick: (string, string, string) -> 
 		end
 	end)
 	back.Activated:Connect(onBack)
+	local backContext = UI.backButton("SelectBackContext", function()
+		if openSlot then
+			setOpen(nil)
+		elseif back.Visible then
+			onBack()
+		end
+	end)
+	-- Picking up a controller while choosing.
+	UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(function()
+		if gui.Enabled then
+			UI.focus(if openSlot then dropdowns[openSlot].rows[""].button else cards[selected].button)
+		end
+	end)
 
 	highlight()
 
@@ -537,13 +549,13 @@ function SelectScreen.new(parent: Instance, onPick: (string, string, string) -> 
 			end
 			refreshGear()
 			gui.Enabled = true
+			backContext.Enabled = true
 			task.spawn(fillPreviews)
-			if UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
-				GuiService.SelectedObject = cards[selected].button
-			end
+			UI.focus(cards[selected].button)
 		elseif not visible and gui.Enabled then
 			setOpen(nil)
 			gui.Enabled = false
+			backContext.Enabled = false
 			GuiService.SelectedObject = nil
 		end
 		if not visible or not snap then

@@ -377,7 +377,7 @@ function HUD.new(parent: Instance, act: (string, any) -> ())
 		if mine then
 			local key = "SPACE"
 			if input == Enum.PreferredInput.Gamepad then
-				key = "A"
+				key = string.upper(UI.padName(Enum.KeyCode.ButtonA))
 			elseif input == Enum.PreferredInput.Touch then
 				key = "GET UP"
 			end
@@ -448,7 +448,11 @@ function HUD.new(parent: Instance, act: (string, any) -> ())
 		elseif input == Enum.PreferredInput.Touch or (snap.phase ~= "fight" and snap.phase ~= "intro") then
 			hints.Text = ""
 		elseif input == Enum.PreferredInput.Gamepad then
-			hints.Text = "RT Jab    RB Cross    X Hook    B Step    LB Block"
+			hints.Text = UI.padName(Enum.KeyCode.ButtonR2) .. "  Jab     "
+				.. UI.padName(Enum.KeyCode.ButtonR1) .. "  Cross     "
+				.. UI.padName(Enum.KeyCode.ButtonX) .. "  Hook     "
+				.. UI.padName(Enum.KeyCode.ButtonB) .. "  Step     "
+				.. UI.padName(Enum.KeyCode.ButtonL1) .. "  Block"
 		else
 			hints.Text = "J / Left click  Jab     K / Right click  Cross     F  Hook     Q  Step     Shift  Block"
 		end

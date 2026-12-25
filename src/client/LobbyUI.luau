@@ -41,12 +41,6 @@ local function button(props: { [string]: any }): TextButton
 	return object
 end
 
-local function focus(target: GuiObject?)
-	if UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
-		GuiService.SelectedObject = target
-	end
-end
-
 -- A pair of gloves or shoes, drawn from plain shapes like the ones worn in the ring.
 local function gearPicture(card: Frame, item: Gear.Item)
 	local view = UI.new("ViewportFrame", {
@@ -197,6 +191,7 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 		TextSize = 26,
 		ZIndex = 6,
 	})
+	UI.trapFocus(offerCard)
 	acceptButton.Activated:Connect(function()
 		act("accept", nil)
 	end)
@@ -219,6 +214,7 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 			Visible = false,
 			Active = true,
 		}, { UI.corner(12), UI.stroke(UI.LINE, 1) })
+		UI.trapFocus(frame)
 		UI.label({
 			Parent = frame,
 			Position = UDim2.fromOffset(26, 16),
@@ -370,6 +366,11 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 				TextSize = 17,
 				TextColor3 = UI.MUTED,
 			})
+		end
+		-- The list was rebuilt, so the row a gamepad had selected may be gone.
+		local current = GuiService.SelectedObject
+		if friendly.Visible and (not current or not current:IsDescendantOf(friendly)) then
+			UI.focus(inviteOutside)
 		end
 	end
 
@@ -751,10 +752,42 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 	local noticeToken = 0
 	local lastOffer = false
 	local offerSpan = 1
+	local lastAccepted = false
 	local screen = {}
+
+	local backContext = UI.backButton("LobbyBackContext", function()
+		if state.offer then
+			act("decline", nil)
+		else
+			closePanel()
+		end
+	end)
+	local function updateBack()
+		backContext.Enabled = not inMatch and (openName ~= nil or state.offer ~= nil)
+	end
+	local hidePanels = closePanel
+	closePanel = function()
+		hidePanels()
+		updateBack()
+	end
+
+	local function focusMenu()
+		if inMatch then
+			return
+		elseif state.offer then
+			UI.focus(if state.offer.accepted then declineButton else acceptButton)
+		elseif openName == "friendly" then
+			UI.focus(inviteOutside)
+		elseif openName == "shop" then
+			UI.focus(tabs.Boxers)
+		end
+	end
+	-- Picking up a controller while a menu is already open.
+	UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(focusMenu)
 
 	local function redraw()
 		gui.Enabled = not inMatch
+		updateBack()
 		if inMatch then
 			return
 		end
@@ -765,7 +798,6 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 			if not lastOffer then
 				closePanel()
 				offerSpan = math.max(1, offer.expires - workspace:GetServerTimeNow())
-				focus(if offer.accepted then declineButton else acceptButton)
 			end
 			offerTitle.Text = if offer.kind == "queue" then "FIGHT FOUND" else "FRIENDLY MATCH"
 			if offer.accepted then
@@ -780,6 +812,11 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 			acceptButton.Visible = not offer.accepted
 			declineButton.Text = if offer.accepted then "CANCEL" else "DECLINE"
 			declineButton.Position = if offer.accepted then UDim2.fromOffset(144, 138) else UDim2.fromOffset(258, 138)
+			-- Accepting hides the button that was selected, so move on to Cancel.
+			if not lastOffer or offer.accepted ~= lastAccepted then
+				focusMenu()
+			end
+			lastAccepted = offer.accepted
 		elseif lastOffer then
 			GuiService.SelectedObject = nil
 		end
@@ -816,16 +853,16 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 		confirming = nil
 		if name == "friendly" then
 			fillFriendly()
-			focus(inviteOutside)
 		else
 			showPage("Boxers")
 			fillShop()
 			for _, loadPrice in priceLoaders do
 				task.spawn(loadPrice)
 			end
-			focus(buyButtons[forSale[1].id])
 		end
 		panels[name].Visible = true
+		updateBack()
+		focusMenu()
 	end
 
 	function screen.notice(message: string)
