@@ -160,10 +160,10 @@ function TrainingHUD.new(parent: Instance, act: (string, any) -> ())
 	end
 	local controls: { [string]: { title: string, key: string, pad: string, button: TextButton } } = {}
 	for index, info in {
-		{ "dummy", "Dummy", "1", "D-pad up" },
-		{ "reset", "Reset positions", "2", "D-pad down" },
-		{ "boxer", "Change boxer", "3", "D-pad right" },
-		{ "leave", "Leave training", "4", "D-pad left" },
+		{ "dummy", "Dummy", "1", "Up" },
+		{ "reset", "Reset positions", "2", "Down" },
+		{ "boxer", "Change boxer", "3", "Right" },
+		{ "leave", "Leave training", "4", "Left" },
 	} do
 		local object = UI.new("TextButton", {
 			Name = info[1],
@@ -228,7 +228,7 @@ function TrainingHUD.new(parent: Instance, act: (string, any) -> ())
 				label = "Dummy: " .. (DUMMY_NAMES[snap.dummy] or snap.dummy)
 			end
 			if input == Enum.PreferredInput.Gamepad then
-				label = label .. "  (" .. control.pad .. ")"
+				label = label .. "  (" .. UI.padName(Enum.KeyCode.ButtonL2) .. " + D-pad " .. string.lower(control.pad) .. ")"
 			elseif input ~= Enum.PreferredInput.Touch then
 				label = "[" .. control.key .. "]  " .. label
 			end

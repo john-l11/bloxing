@@ -1,5 +1,6 @@
 --!strict
 
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -18,12 +19,18 @@ local ATTACKS: { [string]: { Enum.KeyCode } } = {
 	step = { Enum.KeyCode.Q, Enum.KeyCode.ButtonB },
 }
 local BLOCK_KEYS = { Enum.KeyCode.LeftShift, Enum.KeyCode.RightShift, Enum.KeyCode.ButtonL1 }
-local TRAINING: { [string]: { Enum.KeyCode } } = {
-	dummy = { Enum.KeyCode.One, Enum.KeyCode.DPadUp },
-	reset = { Enum.KeyCode.Two, Enum.KeyCode.DPadDown },
-	boxer = { Enum.KeyCode.Three, Enum.KeyCode.DPadRight },
-	leave = { Enum.KeyCode.Four, Enum.KeyCode.DPadLeft },
+-- The D-pad walks, so the training shortcuts on it need this held down.
+local SHORTCUT_HOLD = Enum.KeyCode.ButtonL2
+local TRAINING: { [string]: { key: Enum.KeyCode, pad: Enum.KeyCode } } = {
+	dummy = { key = Enum.KeyCode.One, pad = Enum.KeyCode.DPadUp },
+	reset = { key = Enum.KeyCode.Two, pad = Enum.KeyCode.DPadDown },
+	boxer = { key = Enum.KeyCode.Three, pad = Enum.KeyCode.DPadRight },
+	leave = { key = Enum.KeyCode.Four, pad = Enum.KeyCode.DPadLeft },
 }
+-- Two presses of the same D-pad direction this close together make a dash.
+local DOUBLE_TAP = 0.28
+-- The server may start a dash a little late, after the punch before it. Keep its direction until then.
+local DASH_MEMORY = 0.4
 local GETUP_KEYS = { Enum.KeyCode.Space, Enum.KeyCode.ButtonA }
 
 local function context(name: string, parent: Instance): InputContext
@@ -73,6 +80,81 @@ local function stepDirection(): (number, number)
 	return 0, -1
 end
 
+-- A D-pad direction as seen from the camera, turned into a direction in the ring.
+local function fromCamera(pad: Vector2): Vector3
+	local camera = workspace.CurrentCamera
+	local look = if camera then camera.CFrame.LookVector else -Vector3.zAxis
+	local ahead = Vector3.new(look.X, 0, look.Z)
+	ahead = if ahead.Magnitude > 0.01 then ahead.Unit else -Vector3.zAxis
+	return (ahead * pad.Y + ahead:Cross(Vector3.yAxis) * pad.X).Unit
+end
+
+-- Walks with the D-pad, on top of the default thumbstick controls. A double tap dashes.
+local function startDpad(folder: Folder, onDash: (Vector3) -> ())
+	local walk = context("WalkContext", folder)
+	-- First in line but passing everything on, so training shortcuts still get their presses.
+	walk.Priority = 2100
+	walk.Sink = false
+	local move = Instance.new("InputAction")
+	move.Name = "move"
+	move.Type = Enum.InputActionType.Direction2D
+	local binding = Instance.new("InputBinding")
+	binding.Name = "DPad"
+	binding.Up = Enum.KeyCode.DPadUp
+	binding.Down = Enum.KeyCode.DPadDown
+	binding.Left = Enum.KeyCode.DPadLeft
+	binding.Right = Enum.KeyCode.DPadRight
+	binding.Parent = move
+	move.Parent = walk
+	local hold = action(walk, "shortcutHold", { SHORTCUT_HOLD }, nil)
+	walk.Enabled = true
+
+	local function free(): boolean
+		-- In a menu the D-pad moves between buttons instead, and with the hold it runs shortcuts.
+		return hold:GetState() ~= true and not GuiService.SelectedObject
+	end
+
+	local wasHeld = false
+	local lastTap = Vector2.zero
+	local lastTapAt = 0
+	move.StateChanged:Connect(function(state: Vector2)
+		local held = state.Magnitude > 0.1
+		local pressed = held and not wasHeld
+		wasHeld = held
+		if not pressed then
+			return
+		end
+		if not free() then
+			lastTapAt = 0
+			return
+		end
+		local tap = state.Unit
+		local now = os.clock()
+		if now - lastTapAt <= DOUBLE_TAP and tap:Dot(lastTap) > 0.9 then
+			-- Start over, so a third tap doesn't dash again.
+			lastTapAt = 0
+			onDash(fromCamera(tap))
+		else
+			lastTap = tap
+			lastTapAt = now
+		end
+	end)
+
+	-- Right after the default controls, so the D-pad wins while it is held.
+	local walking = false
+	RunService:BindToRenderStep("DpadWalk", Enum.RenderPriority.Input.Value + 1, function()
+		local state = move:GetState() :: Vector2
+		if state.Magnitude > 0.1 and free() then
+			walking = true
+			Players.LocalPlayer:Move(Vector3.new(state.X, 0, -state.Y).Unit, true)
+		elseif walking then
+			-- The last direction sticks until something clears it.
+			walking = false
+			Players.LocalPlayer:Move(Vector3.zero, false)
+		end
+	end)
+end
+
 function Input.start(
 	remotes: Remotes,
 	buttons: { [string]: GuiButton },
@@ -90,7 +172,13 @@ function Input.start(
 	local getUp = context("GetUpContext", folder)
 	local training = context("TrainingContext", folder)
 	for name, keys in TRAINING do
-		action(training, name, keys, nil).Pressed:Connect(function()
+		local shortcut = action(training, name, { keys.key }, nil)
+		local binding = Instance.new("InputBinding")
+		binding.Name = keys.pad.Name
+		binding.KeyCode = keys.pad
+		binding.PrimaryModifier = SHORTCUT_HOLD
+		binding.Parent = shortcut
+		shortcut.Pressed:Connect(function()
 			onTraining(name)
 		end)
 	end
@@ -98,8 +186,12 @@ function Input.start(
 	-- Does nothing on purpose: binding the jump keys here stops them reaching the default controls.
 	action(fight, "noJump", GETUP_KEYS, nil)
 
+	local dashX, dashZ, dashUntil = 0, 0, 0
 	local function send(attack: string?)
 		local stepX, stepZ = stepDirection()
+		if os.clock() < dashUntil then
+			stepX, stepZ = dashX, dashZ
+		end
 		remotes.CombatInput:FireServer({
 			attack = attack,
 			block = block:GetState() == true,
@@ -108,12 +200,22 @@ function Input.start(
 		})
 	end
 
+	startDpad(folder, function(dir: Vector3)
+		if not inFight() then
+			return
+		end
+		dashX, dashZ, dashUntil = dir.X, dir.Z, os.clock() + DASH_MEMORY
+		onStep(dir)
+		send("step")
+	end)
+
 	for name, keys in ATTACKS do
 		action(fight, name, keys, buttons[name]).Pressed:Connect(function()
 			if not inFight() then
 				return
 			end
 			if name == "step" then
+				dashUntil = 0
 				local stepX, stepZ = stepDirection()
 				onStep(Vector3.new(stepX, 0, stepZ))
 			end
