@@ -377,9 +377,9 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 	local shop = panel("shop", "SHOP", Vector2.new(1010, 612))
 	UI.label({
 		Parent = shop,
-		Position = UDim2.fromOffset(392, 26),
-		Size = UDim2.fromOffset(490, 28),
-		TextSize = 15,
+		Position = UDim2.fromOffset(510, 26),
+		Size = UDim2.fromOffset(390, 28),
+		TextSize = 14,
 		TextColor3 = UI.MUTED,
 		Text = "Try anything free in the training gym before you buy.",
 	})
@@ -391,7 +391,7 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 			tabs[id].BackgroundColor3 = if id == name then UI.RED else UI.LINE
 		end
 	end
-	for index, name in { "Boxers", "Gear" } do
+	for index, name in { "Boxers", "Gear", "Badges" } do
 		pages[name] = UI.new("Frame", {
 			Name = name,
 			Parent = shop,
@@ -561,6 +561,92 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 			Text = item.blurb,
 		})
 		buyButton(card, item.id, item.price, 12, 18)
+	end
+
+	-- Placeholders. Badges will be signature improvements any boxer can wear, sold here for coins
+	-- and picked on the boxer select screen.
+	for index, color in {
+		Color3.fromRGB(150, 104, 36),
+		Color3.fromRGB(36, 110, 130),
+		Color3.fromRGB(112, 62, 150),
+		Color3.fromRGB(148, 42, 84),
+	} do
+		local accent = color:Lerp(Color3.new(1, 1, 1), 0.28)
+		local card = UI.new("Frame", {
+			Name = "Badge" .. index,
+			Parent = pages.Badges,
+			Position = UDim2.fromOffset(26 + (index - 1) * 242, 0),
+			Size = UDim2.fromOffset(232, 414),
+			BackgroundColor3 = UI.INK,
+		}, { UI.corner(10) })
+		local medal = UI.new("Frame", {
+			Name = "Medal",
+			Parent = card,
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, 0, 0, 40),
+			Size = UDim2.fromOffset(136, 136),
+			BackgroundColor3 = color:Lerp(UI.INK, 0.35),
+		}, { UI.corner(68), UI.stroke(accent, 5) })
+		UI.label({
+			Parent = medal,
+			Size = UDim2.fromScale(1, 1),
+			Font = UI.HEAD,
+			TextSize = 80,
+			TextColor3 = accent,
+			TextTransparency = 0.35,
+			TextXAlignment = Enum.TextXAlignment.Center,
+			Text = "?",
+		})
+		local ribbon = UI.label({
+			Name = "ComingSoon",
+			Parent = card,
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0, 166),
+			Size = UDim2.fromOffset(176, 36),
+			Rotation = -6,
+			BackgroundTransparency = 0,
+			BackgroundColor3 = UI.GOLD,
+			Font = UI.HEAD,
+			TextSize = 22,
+			TextColor3 = UI.INK,
+			TextXAlignment = Enum.TextXAlignment.Center,
+			ZIndex = 2,
+			Text = "COMING SOON",
+		})
+		UI.corner(6).Parent = ribbon
+		UI.label({
+			Parent = card,
+			Position = UDim2.fromOffset(12, 214),
+			Size = UDim2.new(1, -24, 0, 36),
+			Font = UI.HEAD,
+			TextSize = 28,
+			TextXAlignment = Enum.TextXAlignment.Center,
+			Text = "MYSTERY BADGE",
+		})
+		UI.label({
+			Parent = card,
+			Position = UDim2.fromOffset(20, 256),
+			Size = UDim2.new(1, -40, 0, 60),
+			TextSize = 15,
+			TextWrapped = true,
+			TextColor3 = UI.MUTED,
+			TextXAlignment = Enum.TextXAlignment.Center,
+			TextYAlignment = Enum.TextYAlignment.Top,
+			Text = "A signature improvement that any boxer can wear.",
+		})
+		local locked = UI.label({
+			Parent = card,
+			Position = UDim2.new(0, 14, 1, -66),
+			Size = UDim2.new(1, -28, 0, 48),
+			BackgroundTransparency = 0,
+			BackgroundColor3 = UI.PANEL,
+			Font = UI.HEAD,
+			TextSize = 18,
+			TextColor3 = UI.MUTED,
+			TextXAlignment = Enum.TextXAlignment.Center,
+			Text = "NOT ON SALE YET",
+		})
+		UI.corner(8).Parent = locked
 	end
 
 	-- Coin packs, sold for Robux

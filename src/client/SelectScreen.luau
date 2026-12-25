@@ -24,13 +24,21 @@ type Card = {
 	preview: Model?,
 }
 
-type Chip = {
-	slot: string,
-	id: string, -- "" is the empty chip
+-- One choice, drawn the same on the closed dropdown and in its open list.
+type Option = {
 	button: TextButton,
 	stroke: UIStroke,
+	strip: Frame,
 	name: TextLabel,
 	effect: TextLabel,
+}
+
+type Dropdown = {
+	head: Option,
+	arrow: TextLabel,
+	list: Frame,
+	-- By gear id. "" is wearing nothing.
+	rows: { [string]: Option },
 }
 
 local SelectScreen = {}
@@ -246,18 +254,95 @@ function SelectScreen.new(parent: Instance, onPick: (string, string, string) -> 
 		end)
 	end
 
-	-- Gear: one row of gloves and one of shoes, side by side under the cards.
+	-- Gloves, shoes and badge: a dropdown for each, side by side under the cards.
 	local training = false
 	local function owns(id: string): boolean
 		return player:GetAttribute("Owns_" .. id) == true
 	end
-	-- Everything is free to try in training.
+	-- Everything is free to try in training, except the badge that doesn't exist yet.
 	local function canUse(id: string): boolean
-		return id == "" or training or owns(id)
+		return id == "" or (id ~= "mystery" and (training or owns(id)))
 	end
-	local chips: { Chip } = {}
-	local x = 32
-	for _, slot in Gear.SLOTS do
+
+	local dropdowns: { [string]: Dropdown } = {}
+	local openSlot: string? = nil
+	-- Fills the screen behind an open list, so a click anywhere else closes it.
+	local backdrop = UI.new("TextButton", {
+		Name = "Backdrop",
+		Parent = stage,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromScale(4, 4),
+		ZIndex = 9,
+		BackgroundTransparency = 1,
+		Text = "",
+		AutoButtonColor = false,
+		Selectable = false,
+		Visible = false,
+	})
+	local function setOpen(slot: string?)
+		local before = openSlot
+		openSlot = slot
+		backdrop.Visible = slot ~= nil
+		for id, dropdown in dropdowns do
+			dropdown.list.Visible = id == slot
+			dropdown.arrow.Text = if id == slot then "▲" else "▼"
+		end
+		if UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
+			if slot then
+				local rows = dropdowns[slot].rows
+				GuiService.SelectedObject = (rows[gear[slot] or ""] or rows[""]).button
+			elseif before then
+				GuiService.SelectedObject = dropdowns[before].head.button
+			end
+		end
+	end
+	backdrop.Activated:Connect(function()
+		setOpen(nil)
+	end)
+
+	local function option(props: { [string]: any }): Option
+		local stroke = UI.stroke(UI.LINE, 1)
+		local button = UI.new("TextButton", {
+			BackgroundColor3 = UI.PANEL,
+			Text = "",
+			SelectionOrder = 5,
+		}, { UI.corner(8), stroke })
+		local strip = UI.new("Frame", {
+			Parent = button,
+			Position = UDim2.fromOffset(8, 9),
+			Size = UDim2.new(0, 6, 1, -18),
+			BackgroundColor3 = UI.LINE,
+		}, { UI.corner(3) })
+		local name = UI.label({
+			Parent = button,
+			Position = UDim2.fromOffset(26, 0),
+			Size = UDim2.new(0, 130, 1, 0),
+			Font = UI.BOLD,
+			TextSize = 16,
+		})
+		local effect = UI.label({
+			Parent = button,
+			Position = UDim2.fromOffset(158, 0),
+			Size = UDim2.new(1, -190, 1, 0),
+			TextSize = 13,
+			TextColor3 = UI.MUTED,
+			TextXAlignment = Enum.TextXAlignment.Right,
+		})
+		local parent = props.Parent
+		for key, value in props do
+			if key ~= "Parent" then
+				button[key] = value
+			end
+		end
+		button.Parent = parent
+		return { button = button, stroke = stroke, strip = strip, name = name, effect = effect }
+	end
+
+	local DROP_W = 394
+	local ROW_H = 46
+	local function dropdown(index: number, slot: string, ids: { string })
+		local x = 32 + (index - 1) * (DROP_W + 17)
 		UI.label({
 			Parent = stage,
 			Position = UDim2.fromOffset(x, 517),
@@ -267,61 +352,103 @@ function SelectScreen.new(parent: Instance, onPick: (string, string, string) -> 
 			TextSize = 13,
 			TextColor3 = UI.MUTED,
 		})
+		local head = option({
+			Name = slot,
+			Parent = stage,
+			Position = UDim2.fromOffset(x, 541),
+			Size = UDim2.fromOffset(DROP_W, 50),
+		})
+		local arrow = UI.label({
+			Parent = head.button,
+			Position = UDim2.new(1, -30, 0, 0),
+			Size = UDim2.new(0, 24, 1, 0),
+			Text = "▼",
+			TextSize = 26,
+			TextXAlignment = Enum.TextXAlignment.Center,
+		})
+		-- Opens upward, because the fight buttons are right below.
+		local frame = UI.new("Frame", {
+			Name = slot .. "List",
+			Parent = stage,
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.fromOffset(x, 537),
+			Size = UDim2.fromOffset(DROP_W, #ids * (ROW_H + 6) + 10),
+			BackgroundColor3 = UI.INK,
+			Active = true,
+			Visible = false,
+			ZIndex = 10,
+		}, { UI.corner(10), UI.stroke(UI.GOLD, 2) })
+		local rows: { [string]: Option } = {}
+		for row, id in ids do
+			rows[id] = option({
+				Name = if id == "" then "None" else id,
+				Parent = frame,
+				Position = UDim2.fromOffset(8, 8 + (row - 1) * (ROW_H + 6)),
+				Size = UDim2.new(1, -16, 0, ROW_H),
+			})
+			rows[id].button.Activated:Connect(function()
+				if not canUse(id) then
+					return
+				end
+				if gear[slot] ~= id then
+					gear[slot] = id
+					refreshGear()
+				end
+				setOpen(nil)
+			end)
+		end
+		head.button.Activated:Connect(function()
+			setOpen(if openSlot == slot then nil else slot)
+		end)
+		dropdowns[slot] = { head = head, arrow = arrow, list = frame, rows = rows }
+	end
+	for index, slot in Gear.SLOTS do
 		local ids = { "" }
 		for _, item in Gear.list() do
 			if item.slot == slot then
 				table.insert(ids, item.id)
 			end
 		end
-		for _, id in ids do
-			local item = Gear.get(id)
-			local stroke = UI.stroke(UI.LINE, 1)
-			local chip = UI.new("TextButton", {
-				Name = if id == "" then "No_" .. slot else id,
-				Parent = stage,
-				Position = UDim2.fromOffset(x, 539),
-				Size = UDim2.fromOffset(164, 54),
-				BackgroundColor3 = UI.PANEL,
-				Text = "",
-				SelectionOrder = 5,
-			}, { UI.corner(8), stroke })
-			UI.new("Frame", {
-				Parent = chip,
-				Position = UDim2.fromOffset(6, 10),
-				Size = UDim2.new(0, 5, 1, -20),
-				BackgroundColor3 = if item then item.color else UI.LINE,
-			}, { UI.corner(3) })
-			table.insert(chips, {
-				slot = slot,
-				id = id,
-				button = chip,
-				stroke = stroke,
-				name = UI.label({
-					Parent = chip,
-					Position = UDim2.fromOffset(18, 8),
-					Size = UDim2.new(1, -22, 0, 20),
-					Text = if item then item.name else "Standard",
-					Font = UI.BOLD,
-					TextSize = 14,
-				}),
-				effect = UI.label({
-					Parent = chip,
-					Position = UDim2.fromOffset(18, 29),
-					Size = UDim2.new(1, -20, 0, 16),
-					Text = if item then item.effect else "No bonus",
-					TextSize = 11,
-					TextColor3 = UI.MUTED,
-				}),
-			})
-			chip.Activated:Connect(function()
-				if canUse(id) and gear[slot] ~= id then
-					gear[slot] = id
-					refreshGear()
-				end
-			end)
-			x = x + 172
+		dropdown(index, slot, ids)
+	end
+	-- Placeholder until there are badges to pick. They will work with every boxer.
+	dropdown(#Gear.SLOTS + 1, "badge", { "", "mystery" })
+
+	local function paint(target: Option, id: string, slot: string)
+		local item = Gear.get(id)
+		local usable = canUse(id)
+		target.strip.BackgroundColor3 = if item then item.color elseif id == "mystery" then UI.GOLD else UI.LINE
+		if item then
+			target.name.Text = item.name
+			target.effect.Text = if usable then item.effect else item.price .. " coins in the shop"
+		elseif id == "mystery" then
+			target.name.Text = "Mystery badge"
+			target.effect.Text = "COMING SOON"
+		elseif slot == "badge" then
+			target.name.Text = "No badge"
+			target.effect.Text = "COMING SOON"
+		else
+			target.name.Text = "Standard"
+			target.effect.Text = "No bonus"
 		end
-		x = x + 20
+		target.effect.TextColor3 = if usable and slot ~= "badge" then UI.MUTED else UI.GOLD
+		target.name.TextTransparency = if usable then 0 else 0.45
+	end
+	local function paintDropdowns()
+		for slot, dropdown in dropdowns do
+			local worn = gear[slot] or ""
+			paint(dropdown.head, worn, slot)
+			dropdown.head.stroke.Color = if worn ~= "" or openSlot == slot then UI.GOLD else UI.LINE
+			for id, row in dropdown.rows do
+				paint(row, id, slot)
+				row.stroke.Color = if id == worn then UI.GOLD else UI.LINE
+				row.stroke.Thickness = if id == worn then 2 else 1
+			end
+			-- The plain badge row has nothing to announce. Only the closed dropdown and the mystery one do.
+			if slot == "badge" then
+				dropdown.rows[""].effect.Text = ""
+			end
+		end
 	end
 
 	local function action(name: string, offset: number, color: Color3, textColor: Color3): TextButton
@@ -415,6 +542,7 @@ function SelectScreen.new(parent: Instance, onPick: (string, string, string) -> 
 				GuiService.SelectedObject = cards[selected].button
 			end
 		elseif not visible and gui.Enabled then
+			setOpen(nil)
 			gui.Enabled = false
 			GuiService.SelectedObject = nil
 		end
@@ -436,19 +564,7 @@ function SelectScreen.new(parent: Instance, onPick: (string, string, string) -> 
 			card.viewport.ImageTransparency = if usable then 0 else 0.55
 		end
 
-		for _, chip in chips do
-			local item = Gear.get(chip.id)
-			local on = gear[chip.slot] == chip.id
-			local usable = canUse(chip.id)
-			chip.stroke.Color = if on then UI.GOLD else UI.LINE
-			chip.stroke.Thickness = if on then 3 else 1
-			chip.button.BackgroundTransparency = if usable then 0 else 0.45
-			chip.name.TextTransparency = if usable then 0 else 0.45
-			if item then
-				chip.effect.Text = if usable then item.effect else item.price .. " coins in the shop"
-				chip.effect.TextColor3 = if usable then UI.MUTED else UI.GOLD
-			end
-		end
+		paintDropdowns()
 
 		local usable = canUse(selected)
 		confirm.BackgroundTransparency = if usable then 0 else 0.6
