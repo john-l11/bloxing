@@ -141,10 +141,31 @@ function UI.backButton(name: string, onBack: () -> ()): InputContext
 	return context
 end
 
--- What the connected controller calls a button: RT on Xbox, R2 on PlayStation.
-function UI.padName(key: Enum.KeyCode): string
-	local name = UserInputService:GetStringForKeyCode(key)
-	return (string.gsub(name, "^Button", ""))
+local KEY_NAMES: { [Enum.KeyCode]: string } = {
+	[Enum.KeyCode.MouseLeftButton] = "Left click",
+	[Enum.KeyCode.MouseRightButton] = "Right click",
+	[Enum.KeyCode.MouseMiddleButton] = "Middle click",
+	[Enum.KeyCode.LeftShift] = "Shift",
+	[Enum.KeyCode.RightShift] = "Shift",
+	[Enum.KeyCode.LeftControl] = "Ctrl",
+	[Enum.KeyCode.RightControl] = "Ctrl",
+	[Enum.KeyCode.LeftAlt] = "Alt",
+	[Enum.KeyCode.RightAlt] = "Alt",
+	[Enum.KeyCode.Space] = "Space",
+	[Enum.KeyCode.DPadUp] = "D-pad up",
+	[Enum.KeyCode.DPadDown] = "D-pad down",
+	[Enum.KeyCode.DPadLeft] = "D-pad left",
+	[Enum.KeyCode.DPadRight] = "D-pad right",
+}
+
+-- What a player calls a key. Controller buttons follow the one connected: RT on Xbox, R2 on PlayStation.
+function UI.keyName(key: Enum.KeyCode): string
+	local known = KEY_NAMES[key]
+	if known then
+		return known
+	end
+	local name = string.gsub(UserInputService:GetStringForKeyCode(key), "^Button", "")
+	return if name ~= "" then name else key.Name
 end
 
 -- Layouts are drawn for 1280x720 and scaled to fit the real screen.

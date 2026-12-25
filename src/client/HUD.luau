@@ -11,6 +11,7 @@ local Gear = require(Shared:WaitForChild("Gear"))
 local Types = require(Shared:WaitForChild("Types"))
 
 local TrainingHUD = require(script.Parent:WaitForChild("TrainingHUD"))
+local Input = require(script.Parent:WaitForChild("Input"))
 local UI = require(script.Parent:WaitForChild("UI"))
 
 type Side = {
@@ -375,12 +376,9 @@ function HUD.new(parent: Instance, act: (string, any) -> ())
 		zone.Size = UDim2.fromScale(info.half * 2, 1)
 		marker.Position = UDim2.fromScale(math.clamp(alpha, 0, 1), 0.5)
 		if mine then
-			local key = "SPACE"
-			if input == Enum.PreferredInput.Gamepad then
-				key = string.upper(UI.padName(Enum.KeyCode.ButtonA))
-			elseif input == Enum.PreferredInput.Touch then
-				key = "GET UP"
-			end
+			local key = if input == Enum.PreferredInput.Touch
+				then "GET UP"
+				else string.upper(Input.getUpHint(input == Enum.PreferredInput.Gamepad))
 			meterText.Text = if alpha < 0 then "You're down. Get ready." else "Press " .. key .. " in the green to beat the count"
 		else
 			local name = "They"
@@ -447,14 +445,8 @@ function HUD.new(parent: Instance, act: (string, any) -> ())
 			hints.Text = ""
 		elseif input == Enum.PreferredInput.Touch or (snap.phase ~= "fight" and snap.phase ~= "intro") then
 			hints.Text = ""
-		elseif input == Enum.PreferredInput.Gamepad then
-			hints.Text = UI.padName(Enum.KeyCode.ButtonR2) .. "  Jab     "
-				.. UI.padName(Enum.KeyCode.ButtonR1) .. "  Cross     "
-				.. UI.padName(Enum.KeyCode.ButtonX) .. "  Hook     "
-				.. UI.padName(Enum.KeyCode.ButtonB) .. "  Step     "
-				.. UI.padName(Enum.KeyCode.ButtonL1) .. "  Block"
 		else
-			hints.Text = "J / Left click  Jab     K / Right click  Cross     F  Hook     Q  Step     Shift  Block"
+			hints.Text = Input.fightHint(input == Enum.PreferredInput.Gamepad)
 		end
 	end
 

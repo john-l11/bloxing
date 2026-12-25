@@ -5,7 +5,11 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
+local UI = require(script.Parent:WaitForChild("UI"))
+
 local Input = {}
+
+-- Change controls in the tables below. The hints on screen read from them, so they always match.
 
 type Remotes = {
 	CombatInput: RemoteEvent,
@@ -32,6 +36,52 @@ local DOUBLE_TAP = 0.28
 -- The server may start a dash a little late, after the punch before it. Keep its direction until then.
 local DASH_MEMORY = 0.4
 local GETUP_KEYS = { Enum.KeyCode.Space, Enum.KeyCode.ButtonA }
+
+local function isPad(key: Enum.KeyCode): boolean
+	return string.find(key.Name, "^Button") ~= nil
+		or string.find(key.Name, "^DPad") ~= nil
+		or string.find(key.Name, "^Thumbstick") ~= nil
+end
+
+-- The keys for an action on a controller or a keyboard, like "J / Left click". Empty if it has none.
+local function describe(keys: { Enum.KeyCode }, pad: boolean): string
+	local names: { string } = {}
+	for _, key in keys do
+		local name = UI.keyName(key)
+		-- Both Shift keys share a name, so only say it once.
+		if isPad(key) == pad and not table.find(names, name) then
+			table.insert(names, name)
+		end
+	end
+	return table.concat(names, " / ")
+end
+
+-- One line listing every fight control.
+function Input.fightHint(pad: boolean): string
+	local parts: { string } = {}
+	for _, info in {
+		{ keys = ATTACKS.jab, title = "Jab" },
+		{ keys = ATTACKS.cross, title = "Cross" },
+		{ keys = ATTACKS.hook, title = "Hook" },
+		{ keys = ATTACKS.step, title = "Step" },
+		{ keys = BLOCK_KEYS, title = "Block" },
+	} do
+		local names = describe(info.keys, pad)
+		if names ~= "" then
+			table.insert(parts, names .. "  " .. info.title)
+		end
+	end
+	return table.concat(parts, "     ")
+end
+
+function Input.getUpHint(pad: boolean): string
+	return describe(GETUP_KEYS, pad)
+end
+
+function Input.trainingHint(name: string, pad: boolean): string
+	local keys = TRAINING[name]
+	return if pad then UI.keyName(SHORTCUT_HOLD) .. " + " .. UI.keyName(keys.pad) else UI.keyName(keys.key)
+end
 
 local function context(name: string, parent: Instance): InputContext
 	local object = Instance.new("InputContext")

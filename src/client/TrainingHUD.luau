@@ -12,6 +12,7 @@ local Config = require(Shared:WaitForChild("Config"))
 local Gear = require(Shared:WaitForChild("Gear"))
 local Types = require(Shared:WaitForChild("Types"))
 
+local Input = require(script.Parent:WaitForChild("Input"))
 local UI = require(script.Parent:WaitForChild("UI"))
 
 local TrainingHUD = {}
@@ -158,12 +159,12 @@ function TrainingHUD.new(parent: Instance, act: (string, any) -> ())
 			act(action, nil)
 		end
 	end
-	local controls: { [string]: { title: string, key: string, pad: string, button: TextButton } } = {}
+	local controls: { [string]: { title: string, button: TextButton } } = {}
 	for index, info in {
-		{ "dummy", "Dummy", "1", "Up" },
-		{ "reset", "Reset positions", "2", "Down" },
-		{ "boxer", "Change boxer", "3", "Right" },
-		{ "leave", "Leave training", "4", "Left" },
+		{ "dummy", "Dummy" },
+		{ "reset", "Reset positions" },
+		{ "boxer", "Change boxer" },
+		{ "leave", "Leave training" },
 	} do
 		local object = UI.new("TextButton", {
 			Name = info[1],
@@ -180,7 +181,7 @@ function TrainingHUD.new(parent: Instance, act: (string, any) -> ())
 		object.Activated:Connect(function()
 			run(info[1])
 		end)
-		controls[info[1]] = { title = info[2], key = info[3], pad = info[4], button = object }
+		controls[info[1]] = { title = info[2], button = object }
 	end
 
 	local screen = { run = run }
@@ -228,9 +229,9 @@ function TrainingHUD.new(parent: Instance, act: (string, any) -> ())
 				label = "Dummy: " .. (DUMMY_NAMES[snap.dummy] or snap.dummy)
 			end
 			if input == Enum.PreferredInput.Gamepad then
-				label = label .. "  (" .. UI.padName(Enum.KeyCode.ButtonL2) .. " + D-pad " .. string.lower(control.pad) .. ")"
+				label = label .. "  (" .. Input.trainingHint(id, true) .. ")"
 			elseif input ~= Enum.PreferredInput.Touch then
-				label = "[" .. control.key .. "]  " .. label
+				label = "[" .. Input.trainingHint(id, false) .. "]  " .. label
 			end
 			control.button.Text = label
 		end
