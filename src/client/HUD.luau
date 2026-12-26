@@ -430,7 +430,8 @@ function HUD.new(parent: Instance, act: (string, any) -> ())
 			-- Frame advantage from the viewer's side: positive means you can act first.
 			local advantage = event.advantage
 			if you and event.defenderId == player.UserId then
-				advantage = -advantage
+				-- Subtracted, because negating 0 gives -0, which shows as "+-0".
+				advantage = 0 - advantage
 			end
 			table.insert(parts, (if advantage >= 0 then "+" else "") .. advantage .. " frames")
 			exchange.Text = table.concat(parts, "   ")

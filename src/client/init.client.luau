@@ -47,9 +47,6 @@ end, function()
 end)
 
 local function phaseChanged(snap: Types.Snapshot?)
-	-- Chat overlaps the boxer cards, and the player list overlaps the stamina bars.
-	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Chat, snap == nil or snap.phase ~= "select")
-	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, snap == nil)
 	for name, value in if snap then INDOOR else outdoor do
 		(Lighting :: any)[name] = value
 	end

@@ -8,6 +8,7 @@ local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local SocialService = game:GetService("SocialService")
+local StarterGui = game:GetService("StarterGui")
 local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -201,7 +202,16 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 
 	-- Side panels share one frame style and close button.
 	local openName: string? = nil
+	local state: Types.LobbySnap = { queued = false, queueCount = 0, offer = nil }
+	local inMatch = false
 	local panels: { [string]: Frame } = {}
+	-- Chat and the player list draw over our screens and take their clicks, so they only show in the open lobby.
+	local function updateCoreGui()
+		local show = not inMatch and openName == nil and state.offer == nil
+		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Chat, show)
+		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, show)
+	end
+
 	local closePanel: () -> ()
 	local function panel(name: string, title: string, size: Vector2): Frame
 		local frame = UI.new("Frame", {
@@ -243,6 +253,7 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 			frame.Visible = false
 		end
 		GuiService.SelectedObject = nil
+		updateCoreGui()
 	end
 
 	-- Friendly match
@@ -747,8 +758,6 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 	})
 	UI.corner(10).Parent = notice
 
-	local state: Types.LobbySnap = { queued = false, queueCount = 0, offer = nil }
-	local inMatch = false
 	local noticeToken = 0
 	local lastOffer = false
 	local offerSpan = 1
@@ -788,6 +797,7 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 	local function redraw()
 		gui.Enabled = not inMatch
 		updateBack()
+		updateCoreGui()
 		if inMatch then
 			return
 		end
@@ -862,6 +872,7 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 		end
 		panels[name].Visible = true
 		updateBack()
+		updateCoreGui()
 		focusMenu()
 	end
 
