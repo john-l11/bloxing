@@ -6,14 +6,21 @@
 	Frames are 60fps. A move is startup, then active, then recovery.
 	Listed advantage assumes the hit connects on the first active frame:
 	    hitstun - ((active - 1) + recovery)
-	Negative means the defender can act first. Counter hits add extra stun.
+	Negative means the defender can act first. Counter hits and punishes add extra stun.
 
 	A clean hit can be cancelled into a heavier punch (jab, then cross, then hook)
 	as soon as its active frames end. It is a true combo when the next punch lands
 	before the hitstun runs out: see Boxers.links.
 
+	There are two guards. The high one is up by itself whenever a boxer is free to act, and
+	stops normal punches. The low one is held, replaces it, and stops low punches. The
+	wrong one stops nothing. Low punches are pokes that wear stamina down:
+	slower to start, shorter and much weaker than the normal punch. They never cancel into
+	or out of another one, their advantage stays negative so they start no combos, and
+	they never cause a knockdown.
+
 	Main stamina is spent by punching and by being hit, and recovers over time.
-	A clean hit while it is empty is a knockdown. Grey stamina is the most that
+	A clean normal punch while it is empty is a knockdown. Grey stamina is the most that
 	main stamina can recover to. Beating the count costs some grey stamina, then
 	refills main stamina to what is left.
 ]]
@@ -30,6 +37,8 @@ export type Move = {
 	reach: number,
 	hitstun: number,
 	blockstun: number,
+	-- Goes under a high guard. Only a low guard stops it.
+	low: boolean,
 }
 
 export type Boxer = {
@@ -90,7 +99,26 @@ local function move(
 		reach = reach,
 		hitstun = hitstun,
 		blockstun = blockstun,
+		low = false,
 	}
+end
+
+local function low(
+	id: string,
+	name: string,
+	startup: number,
+	active: number,
+	recovery: number,
+	damage: number,
+	chip: number,
+	staminaCost: number,
+	reach: number,
+	hitstun: number,
+	blockstun: number
+): Move
+	local made = move(id, name, startup, active, recovery, damage, chip, staminaCost, reach, hitstun, blockstun)
+	made.low = true
+	return made
 end
 
 local LIST: { Boxer } = {
@@ -119,6 +147,8 @@ local LIST: { Boxer } = {
 			jab = move("jab", "Jab", 7, 3, 9, 8, 1, 2, 1, 14, 8),
 			cross = move("cross", "Cross", 8, 3, 14, 12, 2, 3, 1, 15, 8),
 			hook = move("hook", "Hook", 13, 4, 15, 14, 2, 4, 0.75, 18, 10),
+			lowJab = low("lowJab", "Low jab", 10, 3, 12, 3, 1, 1, 0.9, 12, 8),
+			lowCross = low("lowCross", "Low cross", 13, 3, 16, 5, 1, 2, 0.9, 15, 8),
 			step = move("step", "Step", 2, 1, 8, 0, 0, 2, 0, 0, 0),
 		},
 	},
@@ -147,6 +177,8 @@ local LIST: { Boxer } = {
 			jab = move("jab", "Jab", 8, 3, 11, 8, 1, 2, 1, 15, 8),
 			cross = move("cross", "Cross", 11, 4, 14, 12, 2, 3, 1.06, 16, 9),
 			hook = move("hook", "Hook", 13, 4, 16, 13, 2, 4, 0.66, 18, 10),
+			lowJab = low("lowJab", "Low jab", 11, 3, 14, 3, 1, 1, 0.88, 14, 8),
+			lowCross = low("lowCross", "Low cross", 15, 4, 16, 5, 1, 2, 0.92, 16, 9),
 			step = move("step", "Step", 2, 1, 8, 0, 0, 2, 0, 0, 0),
 		},
 	},
@@ -175,6 +207,8 @@ local LIST: { Boxer } = {
 			jab = move("jab", "Jab", 5, 2, 7, 6, 1, 1, 1, 10, 6),
 			cross = move("cross", "Cross", 7, 3, 8, 10, 2, 2, 0.96, 13, 7),
 			hook = move("hook", "Hook", 9, 3, 11, 12, 2, 3, 0.82, 17, 9),
+			lowJab = low("lowJab", "Low jab", 9, 2, 11, 3, 1, 1, 0.9, 10, 6),
+			lowCross = low("lowCross", "Low cross", 12, 3, 12, 4, 1, 1, 0.88, 11, 7),
 			step = move("step", "Step", 1, 1, 6, 0, 0, 1, 0, 0, 0),
 		},
 	},
@@ -203,6 +237,8 @@ local LIST: { Boxer } = {
 			jab = move("jab", "Jab", 9, 4, 14, 12, 2, 3, 0.96, 17, 8),
 			cross = move("cross", "Cross", 15, 5, 16, 20, 3, 6, 1, 26, 12),
 			hook = move("hook", "Hook", 18, 5, 20, 26, 4, 8, 0.8, 34, 14),
+			lowJab = low("lowJab", "Low jab", 12, 4, 16, 5, 1, 2, 0.88, 17, 8),
+			lowCross = low("lowCross", "Low cross", 17, 5, 19, 8, 2, 3, 0.9, 20, 12),
 			step = move("step", "Step", 4, 1, 14, 0, 0, 3, 0, 0, 0),
 		},
 	},
@@ -221,6 +257,12 @@ function Boxers.get(id: string): Boxer?
 	return BY_ID[id]
 end
 
+-- Every boxer has the same punches under the same names.
+function Boxers.moveName(id: string): string
+	local known = LIST[1].moves[id]
+	return if known then known.name else id
+end
+
 function Boxers.advantage(m: Move): number
 	local after = (m.active - 1) + m.recovery
 	return m.hitstun - after
@@ -231,6 +273,7 @@ function Boxers.blockAdvantage(m: Move): number
 	return m.blockstun - ((m.active - 1) + m.recovery)
 end
 
+-- Lows are left out on purpose, so they never chain.
 local CANCEL_RANK = { jab = 1, cross = 2, hook = 3 }
 
 -- A clean hit may only be cancelled into a heavier punch, so every chain ends.

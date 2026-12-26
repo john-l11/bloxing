@@ -20,9 +20,18 @@ local ATTACKS: { [string]: { Enum.KeyCode } } = {
 	jab = { Enum.KeyCode.J, Enum.KeyCode.MouseLeftButton, Enum.KeyCode.ButtonR2 },
 	cross = { Enum.KeyCode.K, Enum.KeyCode.MouseRightButton, Enum.KeyCode.ButtonR1 },
 	hook = { Enum.KeyCode.F, Enum.KeyCode.ButtonX },
+	lowJab = { Enum.KeyCode.U, Enum.KeyCode.ButtonY },
+	lowCross = { Enum.KeyCode.I, Enum.KeyCode.ButtonA },
 	step = { Enum.KeyCode.Q, Enum.KeyCode.ButtonB },
 }
-local BLOCK_KEYS = { Enum.KeyCode.LeftShift, Enum.KeyCode.RightShift, Enum.KeyCode.ButtonL1 }
+-- The low guard. The high one is automatic.
+local BLOCK_KEYS = {
+	Enum.KeyCode.LeftShift,
+	Enum.KeyCode.RightShift,
+	Enum.KeyCode.C,
+	Enum.KeyCode.ButtonL1,
+	Enum.KeyCode.ButtonL2,
+}
 -- The D-pad walks, so the training shortcuts on it need this held down.
 local SHORTCUT_HOLD = Enum.KeyCode.ButtonL2
 local TRAINING: { [string]: { key: Enum.KeyCode, pad: Enum.KeyCode } } = {
@@ -36,6 +45,8 @@ local DOUBLE_TAP = 0.28
 -- The server may start a dash a little late, after the punch before it. Keep its direction until then.
 local DASH_MEMORY = 0.4
 local GETUP_KEYS = { Enum.KeyCode.Space, Enum.KeyCode.ButtonA }
+-- Jump keys with no job in a fight. ButtonA also jumps, but there it throws the low cross.
+local NO_JUMP_KEYS = { Enum.KeyCode.Space }
 
 local function isPad(key: Enum.KeyCode): boolean
 	return string.find(key.Name, "^Button") ~= nil
@@ -63,8 +74,10 @@ function Input.fightHint(pad: boolean): string
 		{ keys = ATTACKS.jab, title = "Jab" },
 		{ keys = ATTACKS.cross, title = "Cross" },
 		{ keys = ATTACKS.hook, title = "Hook" },
+		{ keys = ATTACKS.lowJab, title = "Low jab" },
+		{ keys = ATTACKS.lowCross, title = "Low cross" },
 		{ keys = ATTACKS.step, title = "Step" },
-		{ keys = BLOCK_KEYS, title = "Block" },
+		{ keys = BLOCK_KEYS, title = "Low block" },
 	} do
 		local names = describe(info.keys, pad)
 		if names ~= "" then
@@ -140,7 +153,7 @@ local function fromCamera(pad: Vector2): Vector3
 end
 
 -- Walks with the D-pad, on top of the default thumbstick controls. A double tap dashes.
-local function startDpad(folder: Folder, onDash: (Vector3) -> ())
+local function startDpad(folder: Folder, inTraining: () -> boolean, onDash: (Vector3) -> ())
 	local walk = context("WalkContext", folder)
 	-- First in line but passing everything on, so training shortcuts still get their presses.
 	walk.Priority = 2100
@@ -160,8 +173,9 @@ local function startDpad(folder: Folder, onDash: (Vector3) -> ())
 	walk.Enabled = true
 
 	local function free(): boolean
-		-- In a menu the D-pad moves between buttons instead, and with the hold it runs shortcuts.
-		return hold:GetState() ~= true and not GuiService.SelectedObject
+		-- In a menu the D-pad moves between buttons instead, and in training the hold makes it run shortcuts.
+		local shortcut = inTraining() and hold:GetState() == true
+		return not shortcut and not GuiService.SelectedObject
 	end
 
 	local wasHeld = false
@@ -208,6 +222,7 @@ end
 function Input.start(
 	remotes: Remotes,
 	buttons: { [string]: GuiButton },
+	inMatch: () -> boolean,
 	inFight: () -> boolean,
 	inGetUp: () -> boolean,
 	inTraining: () -> boolean,
@@ -232,9 +247,14 @@ function Input.start(
 			onTraining(name)
 		end)
 	end
-	local block = action(fight, "block", BLOCK_KEYS, buttons.block)
+	-- Always on: a context ignores keys that were already down when it was enabled, and a guard held
+	-- through the bell or a get-up has to count. It only does something once send() runs in a match.
+	local guard = context("GuardContext", folder)
+	guard.Sink = false
+	guard.Enabled = true
+	local block = action(guard, "block", BLOCK_KEYS, buttons.block)
 	-- Does nothing on purpose: binding the jump keys here stops them reaching the default controls.
-	action(fight, "noJump", GETUP_KEYS, nil)
+	action(fight, "noJump", NO_JUMP_KEYS, nil)
 
 	local dashX, dashZ, dashUntil = 0, 0, 0
 	local function send(attack: string?)
@@ -250,7 +270,7 @@ function Input.start(
 		})
 	end
 
-	startDpad(folder, function(dir: Vector3)
+	startDpad(folder, inTraining, function(dir: Vector3)
 		if not inFight() then
 			return
 		end
@@ -273,7 +293,7 @@ function Input.start(
 		end)
 	end
 	block.StateChanged:Connect(function()
-		if inFight() then
+		if inMatch() then
 			send(nil)
 		end
 	end)
@@ -297,7 +317,8 @@ function Input.start(
 		if getUp.Enabled ~= down then
 			getUp.Enabled = down
 		end
-		if not fighting then
+		-- Also during the intro and while someone is down, so the server knows the guard before the first frame.
+		if not inMatch() then
 			return
 		end
 		acc = acc + dt

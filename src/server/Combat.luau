@@ -4,6 +4,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Boxers = require(Shared:WaitForChild("Boxers"))
 local Config = require(Shared:WaitForChild("Config"))
+local Difficulty = require(Shared:WaitForChild("Difficulty"))
 
 local Combat = {}
 
@@ -12,6 +13,7 @@ export type Boxer = Boxers.Boxer
 
 export type Input = {
 	attack: string?,
+	-- Holding the low guard. The high one needs no input.
 	block: boolean,
 	stepDir: Vector3,
 }
@@ -36,6 +38,9 @@ export type Fighter = {
 	restFrames: number,
 	hitsLanded: number,
 	hitsTaken: number,
+	-- Counter hits and punishes landed this fight. They pay a bonus.
+	counters: number,
+	punishes: number,
 	state: string,
 	frame: number,
 	moveId: string,
@@ -43,17 +48,36 @@ export type Fighter = {
 	didHit: boolean,
 	stunFrames: number,
 	invuln: number,
-	-- Took a clean hit with main stamina already empty.
+	-- Took a clean normal punch with main stamina already empty.
 	floored: boolean,
+	-- Which guard took the last punch. Only means something in "blockstun".
+	guardLow: boolean,
+	-- Training dummies only: no high guard, so combos can be practised.
+	open: boolean,
 	serial: number,
 	stepDir: Vector3,
 	dashLeft: number,
 	knockdowns: number,
 	pendingStun: Stun?,
 	nextThink: number,
-	-- AI only: the last enemy move it reacted to, and whether it chose to block it.
+	-- AI only: how well it plays.
+	level: Difficulty.Level,
+	-- AI only: the last enemy move it reacted to, whether it chose to block it, and at which height.
 	readSerial: number,
 	readBlock: boolean,
+	readLow: boolean,
+	-- AI only: the last enemy move it could punish, and whether it chose to.
+	punishSerial: number,
+	willPunish: boolean,
+	-- AI only: the last punch of its own that it could follow up, and whether it chose to.
+	followSerial: number,
+	willFollow: boolean,
+	-- AI only: how many frames in a row the enemy has held the low guard.
+	guardFrames: number,
+	-- AI only: whether its next punch should be a low.
+	wantLow: boolean,
+	-- AI only: seconds left of holding the low guard on a guess.
+	crouchLeft: number,
 	-- AI only: backing off to recover stamina.
 	resting: boolean,
 	-- Set by a clean hit, and cleared when the punch ends or is cancelled.
@@ -67,6 +91,7 @@ export type HitEvent = {
 	damage: number,
 	advantage: number,
 	counter: boolean,
+	punish: boolean,
 	blocked: boolean,
 }
 
@@ -94,6 +119,10 @@ function Combat.framesLeft(fighter: Fighter): number
 	end
 	return 0
 end
+
+-- How much longer than its startup a punch thrown next needs. It starts on the frame after the last
+-- one of the punch before it, and can hit on the frame after its startup ends.
+Combat.FOLLOW_UP = 2
 
 function Combat.hitReach(fighter: Fighter): number
 	local move = fighter.move
@@ -132,6 +161,8 @@ function Combat.newFighter(model: Model, boxer: Boxer, userId: number, displayNa
 		restFrames = 0,
 		hitsLanded = 0,
 		hitsTaken = 0,
+		counters = 0,
+		punishes = 0,
 		state = "idle",
 		frame = 0,
 		moveId = "",
@@ -140,14 +171,25 @@ function Combat.newFighter(model: Model, boxer: Boxer, userId: number, displayNa
 		stunFrames = 0,
 		invuln = 0,
 		floored = false,
+		guardLow = false,
+		open = false,
 		serial = 0,
 		stepDir = Vector3.zero,
 		dashLeft = 0,
 		knockdowns = 0,
 		pendingStun = nil,
 		nextThink = 0.4,
+		level = Difficulty.get(Difficulty.DEFAULT),
 		readSerial = -1,
 		readBlock = false,
+		readLow = false,
+		punishSerial = -1,
+		willPunish = false,
+		followSerial = -1,
+		willFollow = false,
+		guardFrames = 0,
+		wantLow = false,
+		crouchLeft = 0,
 		resting = false,
 		canCancel = false,
 	}
@@ -306,10 +348,24 @@ function Combat.canConnect(attacker: Fighter, defender: Fighter): boolean
 	return facing.Unit:Dot(flat.Unit) >= 0.2
 end
 
-function Combat.resolve(attacker: Fighter, defender: Fighter): HitEvent
+-- Anyone free to act guards high by themselves. Holding the low guard swaps it.
+local function blocks(defender: Fighter, move: Move): boolean
+	if move.low then
+		return defender.state == "block"
+	end
+	return defender.state == "idle" and not defender.open
+end
+
+-- A trade is both boxers landing on the same frame.
+function Combat.resolve(attacker: Fighter, defender: Fighter, trade: boolean): HitEvent
 	local move = attacker.move :: Move
-	local blocking = defender.state == "block"
-	local counter = (not blocking) and (defender.state == "windup" or defender.state == "recover")
+	local blocking = blocks(defender, move)
+	-- A step is not a punch, so catching one earns nothing extra.
+	local punching = defender.move ~= nil and defender.move.damage > 0
+	-- On its last active frame a punch has already moved on to frame 0 of its recovery.
+	local finished = defender.state == "recover" and defender.frame > 0
+	local counter = punching and not finished
+	local punish = punching and finished
 
 	local damage: number
 	local stun: number
@@ -319,9 +375,14 @@ function Combat.resolve(attacker: Fighter, defender: Fighter): HitEvent
 	else
 		damage = move.damage * defender.boxer.defense
 		stun = move.hitstun
-		if counter then
+		if counter or punish then
 			damage = damage * Config.COUNTER_DAMAGE
 			stun = stun + Config.COUNTER_BONUS_STUN
+		end
+		-- A counter guarantees a jab: enough stun to finish this punch, then throw one. Not after a low,
+		-- and not in a trade, where the attacker is stunned too.
+		if counter and not move.low and not trade then
+			stun = math.max(stun, Combat.framesLeft(attacker) + attacker.boxer.moves.jab.startup + Combat.FOLLOW_UP)
 		end
 	end
 	local minimum = 1
@@ -334,8 +395,9 @@ function Combat.resolve(attacker: Fighter, defender: Fighter): HitEvent
 	local advantage = stun - Combat.framesLeft(attacker)
 	attacker.didHit = true
 
-	-- Running out is survivable. The next clean hit is not. A guard still saves you.
-	if not blocking and defender.stamina <= 0 then
+	-- Running out is survivable. The next clean normal punch is not. The right guard still saves you.
+	-- Lows only wear stamina down, so they never finish anyone.
+	if not blocking and not move.low and defender.stamina <= 0 then
 		defender.floored = true
 	end
 	spend(defender, damage)
@@ -345,6 +407,13 @@ function Combat.resolve(attacker: Fighter, defender: Fighter): HitEvent
 		attacker.canCancel = true
 	end
 
+	if counter then
+		attacker.counters = attacker.counters + 1
+	elseif punish then
+		attacker.punishes = attacker.punishes + 1
+	end
+
+	defender.guardLow = blocking and move.low
 	defender.pendingStun = {
 		frames = stun,
 		blocking = blocking,
@@ -357,6 +426,7 @@ function Combat.resolve(attacker: Fighter, defender: Fighter): HitEvent
 		damage = damage,
 		advantage = advantage,
 		counter = counter,
+		punish = punish,
 		blocked = blocking,
 	}
 end

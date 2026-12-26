@@ -9,6 +9,7 @@ local Gear = require(Shared:WaitForChild("Gear"))
 local Types = require(Shared:WaitForChild("Types"))
 
 local Combat = require(script.Parent:WaitForChild("Combat"))
+local DifficultyLock = require(script.Parent:WaitForChild("DifficultyLock"))
 local FighterAI = require(script.Parent:WaitForChild("FighterAI"))
 local Ring = require(script.Parent:WaitForChild("Ring"))
 
@@ -54,11 +55,14 @@ export type Options = {
 	equipped: (Player) -> { [string]: string },
 	equip: (Player, { [string]: string }) -> (),
 	-- Pays out and returns what each player earned.
-	onResult: (winnerId: number, draw: boolean) -> { [number]: number },
+	onResult: (winnerId: number, draw: boolean) -> { [number]: Types.RewardSnap },
 	onClosed: (notice: string?) -> (),
 }
 
-local DUMMY_MODES = { stand = true, guard = true, afterhit = true, jab = true, cpu = true }
+local DUMMY_MODES = { stand = true, guard = true, guardlow = true, afterhit = true, jab = true, cpu = true }
+
+-- What a client may ask for.
+local ATTACKS = { jab = true, cross = true, hook = true, lowJab = true, lowCross = true, step = true }
 
 -- Frame meter letters. See Types.MeterSnap.
 local METER_CODE = {
@@ -212,6 +216,8 @@ function MatchService.new(remotes: Remotes, options: Options)
 	self.fighters = {} :: { Combat.Fighter }
 	self.picks = {} :: { [number]: string }
 	self.gear = {} :: { [number]: { [string]: string } }
+	-- The CPU's difficulty. Can't change once the fight begins.
+	self.lock = DifficultyLock.new(options.mode)
 	self.inputs = {} :: { [number]: Input }
 	self.anims = {} :: { [number]: AnimSet }
 	self.timeLeft = Config.ROUND_SECONDS
@@ -219,7 +225,7 @@ function MatchService.new(remotes: Remotes, options: Options)
 	self.frameAccum = 0
 	self.snapshotAccum = 0
 	self.result = nil :: Result?
-	self.rewards = {} :: { [number]: number }
+	self.rewards = {} :: { [number]: Types.RewardSnap }
 	self.resultUntil = 0
 	self.getUp = nil :: GetUp?
 	self.exchange = nil :: Combat.HitEvent?
@@ -288,6 +294,7 @@ function MatchService:snapFighter(fighter: Combat.Fighter): FighterSnap
 		stepX = fighter.stepDir.X,
 		stepZ = fighter.stepDir.Z,
 		knockdowns = fighter.knockdowns,
+		guardLow = fighter.guardLow,
 	}
 end
 
@@ -332,7 +339,7 @@ function MatchService:build(player: Player): Snapshot
 			oppStamina = if opponent then opponent.stamina else 0,
 			yourName = if you then you.displayName else player.DisplayName,
 			oppName = if opponent then opponent.displayName else "Opponent",
-			reward = self.rewards[player.UserId] or 0,
+			reward = self.rewards[player.UserId],
 		}
 	end
 
@@ -359,6 +366,7 @@ function MatchService:build(player: Player): Snapshot
 	return {
 		phase = self.phase,
 		mode = self.mode,
+		level = if self.mode == "cpu" then self.lock:level().name else "",
 		origin = self.origin,
 		selectLeft = if self.phase == "select" and self.selectUntil < math.huge
 			then math.max(0, self.selectUntil - os.clock())
@@ -455,6 +463,7 @@ function MatchService:makeAI(template: Model, boxer: Boxers.Boxer): Combat.Fight
 		self.anims[aiId] = anims
 	end
 	local fighter = Combat.newFighter(model, boxer, aiId, if self.mode == "training" then "Dummy" else boxer.name, true)
+	fighter.level = self.lock:level()
 	return fighter
 end
 
@@ -479,6 +488,7 @@ function MatchService:start()
 		return
 	end
 	self.phase = "starting"
+	self.lock:close()
 	self.message = "Walking out"
 	self.messageUntil = os.clock() + 6
 	self:broadcast()
@@ -545,7 +555,7 @@ function MatchService:clearAttack(fighter: Combat.Fighter)
 	end
 end
 
-function MatchService:onSelect(player: Player, boxerId: string, wanted: { [string]: any })
+function MatchService:onSelect(player: Player, boxerId: string, wanted: { [string]: any }, level: any)
 	if self.phase ~= "select" or not Boxers.get(boxerId) or not self.options.canUse(player, boxerId) then
 		return
 	end
@@ -559,6 +569,7 @@ function MatchService:onSelect(player: Player, boxerId: string, wanted: { [strin
 	end
 	self.picks[player.UserId] = boxerId
 	self.gear[player.UserId] = gear
+	self.lock:choose(level)
 	-- Training can be borrowed gear, so it isn't remembered.
 	if self.mode ~= "training" then
 		self.options.equip(player, gear)
@@ -628,7 +639,7 @@ function MatchService:onInput(player: Player, payload: any)
 		end
 	end
 	local attack = payload.attack
-	if attack == "jab" or attack == "cross" or attack == "hook" or attack == "step" then
+	if type(attack) == "string" and ATTACKS[attack] then
 		input.attack = attack
 	end
 end
@@ -741,13 +752,16 @@ end
 
 function MatchService:dummyInput(fighter: Combat.Fighter, other: Combat.Fighter): Input
 	local input: Input = { attack = nil, block = false, stepDir = Vector3.zero }
+	-- The high guard is automatic, so "guard" needs nothing here.
+	fighter.open = self.dummy == "stand"
 	if self.dummy == "cpu" then
 		return FighterAI.decide(fighter, other, Config.FRAME)
-	elseif self.dummy == "guard" then
+	elseif self.dummy == "guardlow" then
 		input.block = true
 	elseif self.dummy == "afterhit" then
-		-- Guards the moment it can, so anything that still lands was a true combo.
-		input.block = os.clock() - self.dummyHitAt < 1.2
+		-- Guards at the right height the moment it can, so anything that still lands was a true combo.
+		fighter.open = os.clock() - self.dummyHitAt >= 1.2
+		input.block = not fighter.open and other.move ~= nil and other.move.low
 	elseif self.dummy == "jab" and fighter.state == "idle" then
 		fighter.nextThink = fighter.nextThink - Config.FRAME
 		if fighter.nextThink <= 0 then
@@ -861,7 +875,7 @@ function MatchService:stepFrame(): boolean
 	local aHit = wantsA and Combat.canConnect(a, b)
 	local bHit = wantsB and Combat.canConnect(b, a)
 	if aHit then
-		local event = Combat.resolve(a, b)
+		local event = Combat.resolve(a, b, bHit)
 		table.insert(events, event)
 		self.lastAttackerId = a.userId
 		self:countCombo(event, stunnedB)
@@ -870,7 +884,7 @@ function MatchService:stepFrame(): boolean
 		end
 	end
 	if bHit then
-		local event = Combat.resolve(b, a)
+		local event = Combat.resolve(b, a, aHit)
 		table.insert(events, event)
 		self.lastAttackerId = b.userId
 		self:countCombo(event, stunnedA)

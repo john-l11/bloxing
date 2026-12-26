@@ -143,15 +143,25 @@ local function sendHome(player: Player)
 	end)
 end
 
-local function pay(mode: string, players: { Player }, winnerId: number, draw: boolean): { [number]: number }
-	local paid = {}
-	local rates = Config.REWARDS[mode]
+local function pay(match: any, winnerId: number, draw: boolean): { [number]: Types.RewardSnap }
+	local paid: { [number]: Types.RewardSnap } = {}
+	local rates = Config.REWARDS[match.mode]
 	if rates then
-		for _, player in players do
+		local multiplier = if match.mode == "cpu" then Config.LEVEL_REWARDS[match.lock:level().id] else 1
+		local bonus = Config.HIT_BONUS
+		for _, player in match.players do
 			if player.Parent then
 				local amount = if not draw and winnerId == player.UserId then rates.win else rates.loss
-				Profiles.addCoins(player, amount)
-				paid[player.UserId] = amount
+				local base = math.floor(amount * multiplier + 0.5)
+				local counters, punishes = 0, 0
+				local fighter = match:fighterById(player.UserId)
+				if rates.hitBonus and fighter then
+					counters = math.min(fighter.counters, bonus.counter.max)
+					punishes = math.min(fighter.punishes, bonus.punish.max)
+				end
+				local total = base + counters * bonus.counter.coins + punishes * bonus.punish.coins
+				Profiles.addCoins(player, total)
+				paid[player.UserId] = { base = base, counters = counters, punishes = punishes, total = total }
 			end
 		end
 	end
@@ -173,7 +183,7 @@ local function startMatch(mode: string, players: { Player })
 		equipped = Profiles.equipped,
 		equip = Profiles.equip,
 		onResult = function(winnerId: number, draw: boolean)
-			return pay(mode, match.players, winnerId, draw)
+			return pay(match, winnerId, draw)
 		end,
 		onClosed = function(notice: string?)
 			running[match] = nil
@@ -393,10 +403,10 @@ function Director.start(given: Remotes)
 	end
 
 	remotes.LobbyAction.OnServerEvent:Connect(onLobbyAction)
-	remotes.SelectBoxer.OnServerEvent:Connect(function(player, boxerId, gloves, shoes)
+	remotes.SelectBoxer.OnServerEvent:Connect(function(player, boxerId, gloves, shoes, level)
 		local match = matches[player]
 		if match and type(boxerId) == "string" then
-			match:onSelect(player, boxerId, { gloves = gloves, shoes = shoes })
+			match:onSelect(player, boxerId, { gloves = gloves, shoes = shoes }, level)
 		end
 	end)
 	remotes.CombatInput.OnServerEvent:Connect(function(player, payload)

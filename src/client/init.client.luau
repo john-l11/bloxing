@@ -40,8 +40,8 @@ end
 
 local hud = HUD.new(playerGui, act)
 local lobby = LobbyUI.new(playerGui, act)
-local select = SelectScreen.new(playerGui, function(boxerId: string, gloves: string, shoes: string)
-	remotes.SelectBoxer:FireServer(boxerId, gloves, shoes)
+local select = SelectScreen.new(playerGui, function(boxerId: string, gloves: string, shoes: string, level: string)
+	remotes.SelectBoxer:FireServer(boxerId, gloves, shoes, level)
 end, function()
 	act("leave", nil)
 end)
@@ -79,6 +79,9 @@ Input.start(
 		GetUpPress = remotes:WaitForChild("GetUpPress"),
 	},
 	hud.buttons,
+	function(): boolean
+		return snapshot ~= nil and snapshot.you ~= nil
+	end,
 	function(): boolean
 		return snapshot ~= nil and snapshot.phase == "fight" and snapshot.you ~= nil
 	end,

@@ -8,6 +8,8 @@ local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Boxers = require(Shared:WaitForChild("Boxers"))
+local Config = require(Shared:WaitForChild("Config"))
+local Difficulty = require(Shared:WaitForChild("Difficulty"))
 local Gear = require(Shared:WaitForChild("Gear"))
 local Types = require(Shared:WaitForChild("Types"))
 
@@ -107,7 +109,7 @@ local function fillPreview(viewport: ViewportFrame, character: Model): Model?
 	return model
 end
 
-function SelectScreen.new(parent: Instance, onPick: (string, string, string) -> (), onBack: () -> ())
+function SelectScreen.new(parent: Instance, onPick: (string, string, string, string) -> (), onBack: () -> ())
 	local gui = UI.new("ScreenGui", {
 		Name = "BoxerSelect",
 		ResetOnSpawn = false,
@@ -477,6 +479,73 @@ function SelectScreen.new(parent: Instance, onPick: (string, string, string) -> 
 		TextXAlignment = Enum.TextXAlignment.Center,
 	})
 
+	-- How well the CPU plays. Beside the fight buttons, and only there for CPU fights.
+	-- Remembered until the player leaves the game.
+	local level = Difficulty.DEFAULT
+	local levels = UI.new("Frame", {
+		Name = "Levels",
+		Parent = stage,
+		Position = UDim2.fromOffset(938, 608),
+		Size = UDim2.fromOffset(310, 80),
+		BackgroundTransparency = 1,
+		Visible = false,
+	})
+	UI.label({
+		Parent = levels,
+		Position = UDim2.fromOffset(0, 60),
+		Size = UDim2.new(1, 0, 0, 18),
+		Text = "CPU DIFFICULTY",
+		Font = UI.BOLD,
+		TextSize = 13,
+		TextColor3 = UI.MUTED,
+		TextXAlignment = Enum.TextXAlignment.Center,
+	})
+	local levelButtons: { [string]: { name: TextLabel, stroke: UIStroke } } = {}
+	local function paintLevels()
+		for id, entry in levelButtons do
+			local on = id == level
+			entry.stroke.Color = if on then UI.GOLD else UI.LINE
+			entry.stroke.Thickness = if on then 3 else 1
+			entry.name.TextColor3 = if on then UI.GOLD else UI.CREAM
+		end
+	end
+	for index, item in Difficulty.list() do
+		local stroke = UI.stroke(UI.LINE, 1)
+		local button = UI.new("TextButton", {
+			Name = item.id,
+			Parent = levels,
+			Position = UDim2.fromOffset((index - 1) * 105, 0),
+			Size = UDim2.fromOffset(100, 54),
+			BackgroundColor3 = UI.PANEL,
+			Text = "",
+			SelectionOrder = 10 + index,
+		}, { UI.corner(8), stroke })
+		local name = UI.label({
+			Parent = button,
+			Position = UDim2.fromOffset(0, 5),
+			Size = UDim2.new(1, 0, 0, 26),
+			Text = string.upper(item.name),
+			Font = UI.HEAD,
+			TextSize = 22,
+			TextXAlignment = Enum.TextXAlignment.Center,
+		})
+		UI.label({
+			Parent = button,
+			Position = UDim2.fromOffset(0, 31),
+			Size = UDim2.new(1, 0, 0, 18),
+			Text = "x" .. Config.LEVEL_REWARDS[item.id] .. " coins",
+			TextSize = 14,
+			TextColor3 = UI.MUTED,
+			TextXAlignment = Enum.TextXAlignment.Center,
+		})
+		levelButtons[item.id] = { name = name, stroke = stroke }
+		button.Activated:Connect(function()
+			level = item.id
+			paintLevels()
+		end)
+	end
+	paintLevels()
+
 	local function choice(): string
 		return selected .. "|" .. gear.gloves .. "|" .. gear.shoes
 	end
@@ -484,7 +553,7 @@ function SelectScreen.new(parent: Instance, onPick: (string, string, string) -> 
 	confirm.Activated:Connect(function()
 		if canUse(selected) then
 			sent = choice()
-			onPick(selected, gear.gloves, gear.shoes)
+			onPick(selected, gear.gloves, gear.shoes, level)
 		end
 	end)
 	back.Activated:Connect(onBack)
@@ -583,6 +652,7 @@ function SelectScreen.new(parent: Instance, onPick: (string, string, string) -> 
 		confirm.TextTransparency = if usable then 0 else 0.3
 		local solo = snap.players < 2
 		back.Visible = solo
+		levels.Visible = snap.mode == "cpu"
 		confirm.Position = UDim2.new(0.5, if solo then 145 else 0, 0, 608)
 		if not usable then
 			confirm.Text = "SOLD IN THE SHOP"

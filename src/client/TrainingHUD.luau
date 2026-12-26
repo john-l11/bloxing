@@ -30,10 +30,11 @@ for _, phase in PHASES do
 	COLORS[phase[1] :: string] = phase[3] :: Color3
 end
 
-local DUMMY_ORDER = { "stand", "guard", "afterhit", "jab", "cpu" }
+local DUMMY_ORDER = { "stand", "guard", "guardlow", "afterhit", "jab", "cpu" }
 local DUMMY_NAMES = {
 	stand = "Stands still",
-	guard = "Always guards",
+	guard = "Always guards high",
+	guardlow = "Always guards low",
 	afterhit = "Guards after a hit",
 	jab = "Throws jabs",
 	cpu = "Fights back",
@@ -100,13 +101,13 @@ function TrainingHUD.new(parent: Instance, act: (string, any) -> ())
 	end
 
 	-- Frame data
-	local columns = { { 14, 54 }, { 66, 42 }, { 110, 42 }, { 154, 42 }, { 198, 42 }, { 242, 42 }, { 286, 48 } }
+	local columns = { { 14, 66 }, { 66, 42 }, { 110, 42 }, { 154, 42 }, { 198, 42 }, { 242, 42 }, { 286, 48 } }
 	local data = UI.new("Frame", {
 		Name = "FrameData",
 		Parent = root,
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, -24, 0, 182),
-		Size = UDim2.fromOffset(348, 172),
+		Size = UDim2.fromOffset(348, 178),
 		BackgroundColor3 = UI.INK,
 		BackgroundTransparency = 0.15,
 	}, { UI.corner(8) })
@@ -125,25 +126,25 @@ function TrainingHUD.new(parent: Instance, act: (string, any) -> ())
 		end
 		return cells
 	end
-	local header = row(10, UI.MUTED, UI.BODY)
+	local header = row(8, UI.MUTED, UI.BODY)
 	for index, title in { "", "Start", "Active", "Rec", "Dmg", "Hit", "Block" } do
 		header[index].Text = title
 	end
 	local moveRows = {}
-	for index, id in { "jab", "cross", "hook" } do
-		moveRows[id] = row(12 + index * 22, UI.CREAM, UI.BOLD)
+	for index, id in { "jab", "cross", "hook", "lowJab", "lowCross" } do
+		moveRows[id] = row(8 + index * 18, UI.CREAM, UI.BOLD)
 	end
 	local combos = UI.label({
 		Parent = data,
-		Position = UDim2.fromOffset(14, 106),
-		Size = UDim2.new(1, -28, 0, 36),
+		Position = UDim2.fromOffset(14, 118),
+		Size = UDim2.new(1, -28, 0, 34),
 		TextSize = 14,
 		TextWrapped = true,
 		TextYAlignment = Enum.TextYAlignment.Top,
 	})
 	local best = UI.label({
 		Parent = data,
-		Position = UDim2.fromOffset(14, 144),
+		Position = UDim2.fromOffset(14, 154),
 		Size = UDim2.new(1, -28, 0, 18),
 		TextSize = 14,
 		TextColor3 = UI.GOLD,

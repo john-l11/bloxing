@@ -7,6 +7,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Boxers = require(Shared:WaitForChild("Boxers"))
+local Config = require(Shared:WaitForChild("Config"))
 local Gear = require(Shared:WaitForChild("Gear"))
 local Types = require(Shared:WaitForChild("Types"))
 
@@ -30,6 +31,29 @@ local HUD = {}
 local player = Players.LocalPlayer
 
 local METER_W = 460
+-- How long COUNTER HIT and PUNISH stay up.
+local CALLOUT_TIME = 1
+local PUNISH_COLOR = Color3.fromRGB(110, 206, 255)
+
+-- Nil for an ordinary hit or a block.
+local function labelColor(event: Types.ExchangeSnap): Color3?
+	return if event.counter then UI.GOLD elseif event.punish then PUNISH_COLOR else nil
+end
+
+-- "Win +90, Counters 2 x 10, Punishes 3 x 5 (max)"
+local function rewardParts(info: Types.ResultSnap, reward: Types.RewardSnap): string
+	local outcome = if info.draw then "Draw" elseif info.winnerId == player.UserId then "Win" else "Loss"
+	local parts = { outcome .. " +" .. reward.base }
+	local function add(name: string, count: number, bonus: { coins: number, max: number })
+		if count > 0 then
+			local full = if count >= bonus.max then " (max)" else ""
+			table.insert(parts, name .. " " .. count .. " x " .. bonus.coins .. full)
+		end
+	end
+	add("Counters", reward.counters, Config.HIT_BONUS.counter)
+	add("Punishes", reward.punishes, Config.HIT_BONUS.punish)
+	return table.concat(parts, ",  ")
+end
 
 local function buildSide(parent: Instance, flip: boolean): Side
 	local anchor = if flip then 1 else 0
@@ -80,7 +104,7 @@ local function buildSide(parent: Instance, flip: boolean): Side
 	return { frame = frame, name = name, detail = detail, fill = fill, grey = grey, ghost = ghost, ghostValue = 1, flip = flip }
 end
 
-local function updateSide(side: Side, fighter: Types.FighterSnap?, dt: number)
+local function updateSide(side: Side, fighter: Types.FighterSnap?, dt: number, level: string)
 	side.frame.Visible = fighter ~= nil
 	if not fighter then
 		side.ghostValue = 1
@@ -97,7 +121,11 @@ local function updateSide(side: Side, fighter: Types.FighterSnap?, dt: number)
 	if boxer then
 		side.fill.BackgroundColor3 = boxer.color:Lerp(Color3.new(1, 1, 1), 0.28)
 	end
-	side.name.Text = string.upper(fighter.name)
+	-- Only a CPU has a level, so a player's name is never read as rich text.
+	side.name.RichText = level ~= ""
+	side.name.Text = if level ~= ""
+		then `<font size="15">{string.upper(level)}</font>  {string.upper(fighter.name)}`
+		else string.upper(fighter.name)
 	local parts = { if boxer then boxer.style else "" }
 	for _, id in { fighter.gloves, fighter.shoes } do
 		local item = Gear.get(id)
@@ -110,7 +138,7 @@ local function updateSide(side: Side, fighter: Types.FighterSnap?, dt: number)
 		detail = detail .. "   Times down " .. fighter.knockdowns
 	end
 	local empty = fighter.stamina <= 0 and fighter.state ~= "down"
-	side.detail.Text = if empty then "EMPTY   Next clean hit is a knockdown" else detail
+	side.detail.Text = if empty then "EMPTY   A clean jab, cross or hook is a knockdown" else detail
 	side.detail.TextColor3 = if empty then UI.RED:Lerp(UI.CREAM, 0.35) else UI.CREAM
 end
 
@@ -193,6 +221,19 @@ function HUD.new(parent: Instance, act: (string, any) -> ())
 		TextStrokeTransparency = 0.4,
 		Visible = false,
 	})
+	-- Big enough to read mid fight. Beside the boxers, on the side of whoever landed it.
+	local callout = UI.label({
+		Name = "Callout",
+		Parent = middle,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Size = UDim2.fromOffset(260, 54),
+		Font = UI.HEAD,
+		TextSize = 48,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		TextStrokeTransparency = 0.2,
+		Visible = false,
+	})
+	local calloutUntil = 0
 	local training = TrainingHUD.new(middle, act)
 
 	-- Get-up meter
@@ -233,7 +274,7 @@ function HUD.new(parent: Instance, act: (string, any) -> ())
 		Parent = middle,
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.78),
-		Size = UDim2.fromOffset(560, 246),
+		Size = UDim2.fromOffset(560, 264),
 		BackgroundColor3 = UI.PANEL,
 		BackgroundTransparency = 0.05,
 		Visible = false,
@@ -272,18 +313,26 @@ function HUD.new(parent: Instance, act: (string, any) -> ())
 	local hitsRow = resultRow(138)
 	local staminaRow = resultRow(168)
 	local rewardRow = resultRow(202)
-	rewardRow[1].Text = ""
-	rewardRow[3].Text = ""
+	local breakdownRow = resultRow(228)
+	for _, row in { rewardRow, breakdownRow } do
+		row[1].Text = ""
+		row[3].Text = ""
+	end
 	local rewardLabel = rewardRow[2]
 	rewardLabel.TextColor3 = UI.GOLD
 	rewardLabel.Font = UI.BOLD
+	rewardLabel.TextSize = 20
+	-- What the coins are made of, under the total.
+	local breakdown = breakdownRow[2]
+	breakdown.TextSize = 16
+	breakdown.TextColor3 = UI.CREAM
 
 	-- Touch buttons keep a fixed size: scaling them down makes them too small for thumbs.
 	local touch = UI.new("Frame", {
 		Parent = gui,
 		AnchorPoint = Vector2.new(1, 1),
 		Position = UDim2.new(1, -20, 1, -16),
-		Size = UDim2.fromOffset(250, 170),
+		Size = UDim2.fromOffset(310, 170),
 		BackgroundTransparency = 1,
 		Visible = false,
 	})
@@ -298,15 +347,18 @@ function HUD.new(parent: Instance, act: (string, any) -> ())
 			TextColor3 = UI.CREAM,
 			Font = UI.BOLD,
 			TextSize = 14,
+			TextWrapped = true,
 			Text = text,
 		}, { UI.corner(size) })
 	end
 	local buttons: { [string]: GuiButton } = {
-		jab = touchButton(touch, "JAB", 166, 86, 84, UI.RED),
-		cross = touchButton(touch, "CROSS", 82, 96, 74, UI.RED),
-		hook = touchButton(touch, "HOOK", 172, 2, 74, UI.RED),
-		step = touchButton(touch, "STEP", 92, 16, 66, UI.LINE),
-		block = touchButton(touch, "BLOCK", 0, 96, 74, UI.LINE),
+		jab = touchButton(touch, "JAB", 226, 86, 84, UI.RED),
+		cross = touchButton(touch, "CROSS", 142, 96, 74, UI.RED),
+		hook = touchButton(touch, "HOOK", 232, 2, 74, UI.RED),
+		lowJab = touchButton(touch, "LOW JAB", 76, 16, 66, UI.RED),
+		lowCross = touchButton(touch, "LOW CROSS", 0, 16, 66, UI.RED),
+		step = touchButton(touch, "STEP", 152, 16, 66, UI.LINE),
+		block = touchButton(touch, "LOW BLOCK", 60, 96, 74, UI.LINE),
 	}
 	local getUpButton = UI.new("TextButton", {
 		Name = "GetUp",
@@ -343,7 +395,9 @@ function HUD.new(parent: Instance, act: (string, any) -> ())
 			resultTitle.TextColor3 = UI.GOLD
 		end
 		resultReason.Text = info.reason
-		rewardLabel.Text = if info.reward > 0 then "+" .. info.reward .. " coins" else ""
+		local reward = info.reward
+		rewardLabel.Text = if reward then "Total +" .. reward.total .. " coins" else ""
+		breakdown.Text = if reward then rewardParts(info, reward) else ""
 		-- Spectators have no "you", so read both corners from the fighter list.
 		local a = snap.you or snap.fighters[1]
 		local b = if snap.you then snap.opponent else snap.fighters[2]
@@ -400,8 +454,8 @@ function HUD.new(parent: Instance, act: (string, any) -> ())
 		end
 		local input = UserInputService.PreferredInput
 		local you = snap.you
-		updateSide(left, you or snap.fighters[1], dt)
-		updateSide(right, if you then snap.opponent else snap.fighters[2], dt)
+		updateSide(left, you or snap.fighters[1], dt, "")
+		updateSide(right, if you then snap.opponent else snap.fighters[2], dt, snap.level)
 
 		local hasFight = #snap.fighters > 0
 		timer.Visible = hasFight
@@ -420,11 +474,13 @@ function HUD.new(parent: Instance, act: (string, any) -> ())
 		exchange.Position = UDim2.fromScale(0.5, if snap.mode == "training" then 0.27 else 0.2)
 		exchange.Visible = event ~= nil and snap.phase == "fight"
 		if event then
-			local parts = { string.upper(event.moveId) }
+			local parts = { string.upper(Boxers.moveName(event.moveId)) }
 			if event.blocked then
 				table.insert(parts, "BLOCKED")
 			elseif event.counter then
 				table.insert(parts, "COUNTER")
+			elseif event.punish then
+				table.insert(parts, "PUNISH")
 			end
 			table.insert(parts, event.damage .. " damage")
 			-- Frame advantage from the viewer's side: positive means you can act first.
@@ -435,9 +491,10 @@ function HUD.new(parent: Instance, act: (string, any) -> ())
 			end
 			table.insert(parts, (if advantage >= 0 then "+" else "") .. advantage .. " frames")
 			exchange.Text = table.concat(parts, "   ")
-			exchange.TextColor3 = if event.counter then UI.GOLD else UI.CREAM
+			exchange.TextColor3 = labelColor(event) or UI.CREAM
 		end
 
+		callout.Visible = snap.phase == "fight" and os.clock() < calloutUntil
 		showMeter(snap, input)
 		showResult(snap)
 
@@ -451,8 +508,21 @@ function HUD.new(parent: Instance, act: (string, any) -> ())
 		end
 	end
 
+	local function showCallout(event: Types.ExchangeSnap, color: Color3)
+		callout.Text = if event.counter then "COUNTER HIT" else "PUNISH"
+		callout.TextColor3 = color
+		callout.Position = UDim2.fromScale(if event.attackerId == player.UserId then 0.36 else 0.64, 0.42)
+		callout.TextSize = 60
+		TweenService:Create(callout, TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { TextSize = 48 }):Play()
+		calloutUntil = os.clock() + CALLOUT_TIME
+	end
+
 	-- Floating damage number over whoever was hit.
 	function hud.hit(event: Types.ExchangeSnap)
+		local special = labelColor(event)
+		if special then
+			showCallout(event, special)
+		end
 		local target: BasePart? = nil
 		for _, child in workspace:GetChildren() do
 			if child:IsA("Model") and child:GetAttribute("BoxerUserId") == event.defenderId then
@@ -478,8 +548,8 @@ function HUD.new(parent: Instance, act: (string, any) -> ())
 			Parent = bill,
 			Size = UDim2.fromScale(1, 1),
 			Font = UI.HEAD,
-			TextSize = if event.counter then 42 elseif event.blocked then 22 else 32,
-			TextColor3 = if event.counter then UI.GOLD elseif event.blocked then UI.MUTED else UI.CREAM,
+			TextSize = if special then 42 elseif event.blocked then 22 else 32,
+			TextColor3 = if special then special elseif event.blocked then UI.MUTED else UI.CREAM,
 			TextStrokeTransparency = 0.3,
 			TextXAlignment = Enum.TextXAlignment.Center,
 			Text = if event.blocked and event.damage == 0 then "BLOCK" else tostring(event.damage),

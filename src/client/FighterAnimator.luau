@@ -2,7 +2,7 @@
 
 -- Procedural boxing poses. Punches are timed from the same frame data the server
 -- uses, so the glove reaches full extension on the first active frame.
--- Legs are left to the regular walk and idle animations.
+-- Legs are left to the regular walk and idle animations, except when crouching behind a low guard.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -22,11 +22,17 @@ type Rig = {
 	serial: number,
 	moveStart: number,
 	won: boolean,
+	-- The gloves stay up until then after a high block.
+	guardUntil: number,
+	-- 0 standing, 1 all the way down.
+	crouch: number,
 }
 
 local FighterAnimator = {}
 
 local JOINTS = { "Waist", "Neck", "LeftShoulder", "LeftElbow", "RightShoulder", "RightElbow" }
+
+local LEGS = { "Root", "LeftHip", "RightHip", "LeftKnee", "RightKnee", "LeftAnkle", "RightAnkle" }
 
 local function rx(degrees: number): CFrame
 	return CFrame.Angles(math.rad(degrees), 0, 0)
@@ -72,6 +78,33 @@ local BLOCKSTUN = with({
 	RightShoulder = rx(66) * rz(-18),
 	RightElbow = rx(120),
 })
+-- Low guard: folded behind the gloves, with bent knees.
+local BLOCK_LOW = with({
+	Waist = rx(-34),
+	Neck = rx(16),
+	LeftShoulder = rx(62) * rz(12),
+	LeftElbow = rx(84),
+	RightShoulder = rx(62) * rz(-12),
+	RightElbow = rx(84),
+})
+local BLOCKSTUN_LOW = with({
+	Waist = rx(-20),
+	Neck = rx(8),
+	LeftShoulder = rx(52) * rz(16),
+	LeftElbow = rx(96),
+	RightShoulder = rx(52) * rz(-16),
+	RightElbow = rx(96),
+})
+-- Hips drop, and the feet stay flat under them.
+local CROUCH: Pose = {
+	Root = CFrame.new(0, -0.85, 0),
+	LeftHip = rx(58),
+	RightHip = rx(58),
+	LeftKnee = rx(-100),
+	RightKnee = rx(-100),
+	LeftAnkle = rx(42),
+	RightAnkle = rx(42),
+}
 local HITSTUN = with({
 	Waist = rx(18) * ry(16),
 	Neck = rx(24) * ry(14),
@@ -135,7 +168,31 @@ local PUNCHES: { [string]: { windup: Pose, strike: Pose } } = {
 			LeftElbow = rx(80),
 		}),
 	},
+	-- Folded at the waist with the head up, so the glove travels at belly height.
+	lowJab = {
+		windup = with({ Waist = rx(-34) * ry(6), Neck = rx(24), LeftShoulder = rx(52) * rz(6), LeftElbow = rx(116) }),
+		strike = with({
+			Waist = rx(-52) * ry(-26),
+			Neck = ry(26) * rx(36),
+			LeftShoulder = ry(26) * rx(126),
+			LeftElbow = rx(2),
+		}),
+	},
+	lowCross = {
+		windup = with({ Waist = rx(-36) * ry(-34), Neck = ry(34) * rx(24), RightShoulder = rx(34) * rz(-6), RightElbow = rx(126) }),
+		strike = with({
+			Waist = rx(-56) * ry(42),
+			Neck = ry(-42) * rx(38),
+			RightShoulder = ry(-42) * rx(128),
+			RightElbow = rx(2),
+			LeftShoulder = rx(60) * rz(10),
+			LeftElbow = rx(118),
+		}),
+	},
 }
+
+-- The high guard is automatic and has no pose of its own, so a block shows for a moment longer than its stun.
+local GUARD_HOLD = 0.25
 
 local rigs: { [number]: Rig } = {}
 
@@ -149,11 +206,37 @@ local function findJoints(model: Model): { [string]: Joint }
 	return joints
 end
 
-local function release(rig: Rig)
-	for _, name in JOINTS do
+local function reset(rig: Rig, names: { string })
+	for _, name in names do
 		local joint = rig.joints[name]
 		if joint and joint.Parent then
 			joint.Transform = CFrame.identity
+		end
+	end
+end
+
+local function release(rig: Rig)
+	reset(rig, JOINTS)
+	reset(rig, LEGS)
+end
+
+-- Blends the crouch over whatever the walk or idle animation set this frame.
+local function crouch(rig: Rig, dt: number)
+	local snap = rig.snap
+	local down = snap ~= nil and (snap.state == "block" or (snap.state == "blockstun" and snap.guardLow))
+	if not down and rig.crouch == 0 then
+		return
+	end
+	rig.crouch = rig.crouch + ((if down then 1 else 0) - rig.crouch) * (1 - math.exp(-26 * dt))
+	if not down and rig.crouch < 0.01 then
+		rig.crouch = 0
+		reset(rig, LEGS)
+		return
+	end
+	for _, name in LEGS do
+		local joint = rig.joints[name]
+		if joint and joint.Parent then
+			joint.Transform = joint.Transform:Lerp(CROUCH[name], rig.crouch)
 		end
 	end
 end
@@ -200,8 +283,10 @@ local function targetPose(rig: Rig): (Pose, number)
 	elseif snap.state == "hitstun" then
 		return HITSTUN, 40
 	elseif snap.state == "blockstun" then
-		return BLOCKSTUN, 40
+		return if snap.guardLow then BLOCKSTUN_LOW else BLOCKSTUN, 40
 	elseif snap.state == "block" then
+		return BLOCK_LOW, 26
+	elseif snap.state == "idle" and os.clock() < rig.guardUntil then
 		return BLOCK, 26
 	end
 	local punch = punchPose(rig, snap)
@@ -235,6 +320,8 @@ function FighterAnimator.sync(snap: Types.Snapshot?)
 				serial = fighter.serial,
 				moveStart = 0,
 				won = false,
+				guardUntil = 0,
+				crouch = 0,
 			}
 			rigs[fighter.userId] = rig
 		end
@@ -253,6 +340,9 @@ function FighterAnimator.sync(snap: Types.Snapshot?)
 			rig.moveStart = os.clock() - elapsed * Config.FRAME
 		end
 		rig.snap = fighter
+		if fighter.state == "blockstun" and not fighter.guardLow then
+			rig.guardUntil = os.clock() + GUARD_HOLD
+		end
 		rig.won = snap ~= nil and snap.phase == "end" and snap.result ~= nil and not snap.result.draw and snap.result.winnerId == fighter.userId
 	end
 
@@ -281,6 +371,7 @@ function FighterAnimator.start()
 					joint.Transform = rig.current[name]
 				end
 			end
+			crouch(rig, dt)
 		end
 	end)
 end

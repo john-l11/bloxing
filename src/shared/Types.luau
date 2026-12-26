@@ -21,6 +21,8 @@ export type FighterSnap = {
 	stepX: number,
 	stepZ: number,
 	knockdowns: number,
+	-- In "blockstun": whether the low guard took the punch. The state "block" is always the low guard.
+	guardLow: boolean,
 }
 
 export type GetUpSnap = {
@@ -37,8 +39,18 @@ export type ExchangeSnap = {
 	moveId: string,
 	damage: number,
 	advantage: number,
+	-- A clean hit on a punch before it had finished, or on its recovery. Never both.
 	counter: boolean,
+	punish: boolean,
 	blocked: boolean,
+}
+
+-- The coins one player was paid. Counters and punishes are how many paid a bonus.
+export type RewardSnap = {
+	base: number,
+	counters: number,
+	punishes: number,
+	total: number,
 }
 
 export type ResultSnap = {
@@ -52,7 +64,8 @@ export type ResultSnap = {
 	oppStamina: number,
 	yourName: string,
 	oppName: string,
-	reward: number,
+	-- Nil when the fight paid nothing.
+	reward: RewardSnap?,
 }
 
 export type ComboSnap = {
@@ -71,6 +84,8 @@ export type Snapshot = {
 	phase: string,
 	-- "queue", "friendly", "cpu" or "training"
 	mode: string,
+	-- The CPU's difficulty by name, "" outside CPU fights.
+	level: string,
 	-- Center of the ring this match is in.
 	origin: Vector3,
 	-- Seconds left to pick a boxer. 0 means no limit.
