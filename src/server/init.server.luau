@@ -1,5 +1,6 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local ControlSaves = require(script:WaitForChild("ControlSaves"))
 local Director = require(script:WaitForChild("Director"))
 local Profiles = require(script:WaitForChild("Profiles"))
 local Purchases = require(script:WaitForChild("Purchases"))
@@ -18,6 +19,7 @@ for _, name in {
 	"LobbyState",
 	"OpenPanel",
 	"Notice",
+	"SaveControls",
 } do
 	local event = Instance.new("RemoteEvent")
 	event.Name = name
@@ -28,4 +30,5 @@ folder.Parent = ReplicatedStorage
 
 Profiles.start()
 Purchases.start(remotes.Notice)
+ControlSaves.start(remotes.SaveControls)
 Director.start(remotes)

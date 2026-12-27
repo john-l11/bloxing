@@ -157,6 +157,13 @@ local KEY_NAMES: { [Enum.KeyCode]: string } = {
 	[Enum.KeyCode.DPadLeft] = "D-pad left",
 	[Enum.KeyCode.DPadRight] = "D-pad right",
 }
+for name, short in {
+	Zero = "0", One = "1", Two = "2", Three = "3", Four = "4",
+	Five = "5", Six = "6", Seven = "7", Eight = "8", Nine = "9",
+	Period = ".", Divide = "/", Multiply = "*", Minus = "-", Plus = "+",
+} do
+	KEY_NAMES[(Enum.KeyCode :: any)["Keypad" .. name]] = "Num " .. short
+end
 
 -- What a player calls a key. Controller buttons follow the one connected: RT on Xbox, R2 on PlayStation.
 function UI.keyName(key: Enum.KeyCode): string

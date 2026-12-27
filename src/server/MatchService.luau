@@ -11,6 +11,7 @@ local Types = require(Shared:WaitForChild("Types"))
 local Combat = require(script.Parent:WaitForChild("Combat"))
 local DifficultyLock = require(script.Parent:WaitForChild("DifficultyLock"))
 local FighterAI = require(script.Parent:WaitForChild("FighterAI"))
+local MoveCheck = require(script.Parent:WaitForChild("MoveCheck"))
 local Ring = require(script.Parent:WaitForChild("Ring"))
 
 type FighterSnap = Types.FighterSnap
@@ -54,8 +55,8 @@ export type Options = {
 	-- Gear ids by slot: what the player wore last, and a new choice to remember.
 	equipped: (Player) -> { [string]: string },
 	equip: (Player, { [string]: string }) -> (),
-	-- Pays out and returns what each player earned.
-	onResult: (winnerId: number, draw: boolean) -> { [number]: Types.RewardSnap },
+	-- Pays out and returns what each player earned. quitterId is whoever gave the fight up, if anyone did.
+	onResult: (winnerId: number, draw: boolean, quitterId: number?) -> { [number]: Types.RewardSnap },
 	onClosed: (notice: string?) -> (),
 }
 
@@ -74,6 +75,11 @@ local METER_CODE = {
 	blockstun = "b",
 	block = "g",
 }
+
+-- Frames a press is remembered while it can't come out yet, so the next punch can be pressed early.
+-- The longest wait a player can use is the free jab after countering with Ironjaw's or Matchstick's hook:
+-- pressed the moment the hook lands, it comes out 25 frames later. Combos wait 21 at most.
+local PRESS_MEMORY = 25
 
 local EMPTY_INPUT: Input = {
 	attack = nil,
@@ -219,6 +225,10 @@ function MatchService.new(remotes: Remotes, options: Options)
 	-- The CPU's difficulty. Can't change once the fight begins.
 	self.lock = DifficultyLock.new(options.mode)
 	self.inputs = {} :: { [number]: Input }
+	-- Where each player's boxer really is. Empty in training, where there is nobody to cheat.
+	self.tracks = {} :: { [number]: MoveCheck.Track }
+	-- Frames until each player's saved press is forgotten.
+	self.pressLeft = {} :: { [number]: number }
 	self.anims = {} :: { [number]: AnimSet }
 	self.timeLeft = Config.ROUND_SECONDS
 	self.intro = 0
@@ -391,7 +401,7 @@ function MatchService:build(player: Player): Snapshot
 	}
 end
 
-function MatchService:finish(winner: Combat.Fighter?, reason: string, draw: boolean)
+function MatchService:finish(winner: Combat.Fighter?, reason: string, draw: boolean, quitterId: number?)
 	if self.phase == "end" then
 		return
 	end
@@ -403,7 +413,7 @@ function MatchService:finish(winner: Combat.Fighter?, reason: string, draw: bool
 		reason = reason,
 		draw = draw,
 	}
-	self.rewards = self.options.onResult(if winner then winner.userId else 0, draw)
+	self.rewards = self.options.onResult(if winner then winner.userId else 0, draw, quitterId)
 	self.resultUntil = os.clock() + Config.RESULT_SECONDS
 	for _, fighter in self.fighters do
 		if fighter.humanoid.Parent then
@@ -530,8 +540,11 @@ function MatchService:start()
 		self:close("The other player left.")
 		return
 	end
-	for _, fighter in spawned do
+	for index, fighter in spawned do
 		self:clearAttack(fighter)
+		if self.mode ~= "training" and not fighter.isAI then
+			self.tracks[fighter.userId] = MoveCheck.new(self:spawnCFrame(index).Position)
+		end
 	end
 
 	self.timeLeft = Config.ROUND_SECONDS
@@ -552,6 +565,15 @@ function MatchService:clearAttack(fighter: Combat.Fighter)
 	local input = self.inputs[fighter.userId]
 	if input then
 		input.attack = nil
+	end
+end
+
+-- Call on every frame of the fight. started is whether a move came out on it.
+function MatchService:agePress(fighter: Combat.Fighter, started: boolean)
+	local left = (self.pressLeft[fighter.userId] or 0) - 1
+	self.pressLeft[fighter.userId] = left
+	if started or left <= 0 then
+		self:clearAttack(fighter)
 	end
 end
 
@@ -638,9 +660,11 @@ function MatchService:onInput(player: Player, payload: any)
 			input.stepDir = dir
 		end
 	end
+	-- The guard above counts in every phase, so it can be held through the bell. Attacks don't.
 	local attack = payload.attack
-	if type(attack) == "string" and ATTACKS[attack] then
+	if self.phase == "fight" and type(attack) == "string" and ATTACKS[attack] then
 		input.attack = attack
+		self.pressLeft[player.UserId] = PRESS_MEMORY
 	end
 end
 
@@ -755,7 +779,7 @@ function MatchService:dummyInput(fighter: Combat.Fighter, other: Combat.Fighter)
 	-- The high guard is automatic, so "guard" needs nothing here.
 	fighter.open = self.dummy == "stand"
 	if self.dummy == "cpu" then
-		return FighterAI.decide(fighter, other, Config.FRAME)
+		return FighterAI.decide(fighter, other, self.origin, Config.FRAME)
 	elseif self.dummy == "guardlow" then
 		input.block = true
 	elseif self.dummy == "afterhit" then
@@ -777,7 +801,7 @@ function MatchService:inputFor(fighter: Combat.Fighter, other: Combat.Fighter): 
 		if self.mode == "training" then
 			return self:dummyInput(fighter, other)
 		end
-		return FighterAI.decide(fighter, other, Config.FRAME)
+		return FighterAI.decide(fighter, other, self.origin, Config.FRAME)
 	end
 	return self.inputs[fighter.userId] or EMPTY_INPUT
 end
@@ -843,6 +867,16 @@ function MatchService:recordMeter(a: Combat.Fighter, b: Combat.Fighter)
 	end
 end
 
+-- About how long a player's inputs take to get here. Combat limits what this can forgive.
+function MatchService:lagFrames(fighter: Combat.Fighter): number
+	for _, player in self.players do
+		if player.UserId == fighter.userId then
+			return math.floor(player:GetNetworkPing() / 2 / Config.FRAME + 0.5)
+		end
+	end
+	return 0
+end
+
 function MatchService:stepFrame(): boolean
 	if self.phase ~= "fight" then
 		return false
@@ -862,11 +896,17 @@ function MatchService:stepFrame(): boolean
 	local serialB = b.serial
 	local wantsA = Combat.advance(a, inputA)
 	local wantsB = Combat.advance(b, inputB)
-	if a.serial ~= serialA and self.inputs[a.userId] then
-		self.inputs[a.userId].attack = nil
+	self:agePress(a, a.serial ~= serialA)
+	self:agePress(b, b.serial ~= serialB)
+
+	-- Judged by the server's own clock and positions, never by where a client says it is facing.
+	if a.serial ~= serialA then
+		a.lagFrames = self:lagFrames(a)
+		Combat.sidestep(a, b)
 	end
-	if b.serial ~= serialB and self.inputs[b.userId] then
-		self.inputs[b.userId].attack = nil
+	if b.serial ~= serialB then
+		b.lagFrames = self:lagFrames(b)
+		Combat.sidestep(b, a)
 	end
 
 	local stunnedA = a.state == "hitstun"
@@ -951,12 +991,14 @@ function MatchService:applyAI(fighter: Combat.Fighter, other: Combat.Fighter, dt
 		return
 	end
 	local pos = fighter.root.Position
-	fighter.root.CFrame = flatLook(pos, other.root.Position)
+	-- A sidestepped punch keeps going where it was aimed.
+	local missed = fighter.moveId ~= "step" and Combat.busy(fighter) and fighter.stepDir.Magnitude > 0.5
+	fighter.root.CFrame = flatLook(pos, if missed then pos + fighter.stepDir else other.root.Position)
 	local speed = Combat.walkSpeed(fighter, self.phase)
 	fighter.humanoid.WalkSpeed = speed
 	local direction = Vector3.zero
 	if self.phase == "fight" and (self.mode ~= "training" or self.dummy == "cpu") then
-		direction = FighterAI.moveDirection(fighter, other)
+		direction = FighterAI.moveDirection(fighter, other, self.origin)
 	end
 	fighter.humanoid:Move(direction, false)
 
@@ -970,6 +1012,7 @@ function MatchService:applyAI(fighter: Combat.Fighter, other: Combat.Fighter, dt
 			nextPos.Y,
 			math.clamp(nextPos.Z, self.origin.Z - Config.RING_LIMIT, self.origin.Z + Config.RING_LIMIT)
 		)
+		fighter.stepDir = Boxers.turnStep(fighter.stepDir, fighter.root.Position, nextPos, other.root.Position)
 		fighter.root.CFrame = flatLook(nextPos, other.root.Position)
 		fighter.dashLeft = fighter.dashLeft - step
 	else
@@ -1021,7 +1064,7 @@ function MatchService:heartbeat(dt: number)
 				if self.mode == "training" then
 					self:close(nil)
 				else
-					self:finish(self:other(fighter), "Walkover", false)
+					self:finish(self:other(fighter), "Walkover", false, fighter.userId)
 				end
 				return
 			end
@@ -1049,14 +1092,6 @@ function MatchService:heartbeat(dt: number)
 		end
 	end
 
-	if self.mode ~= "training" and (self.phase == "fight" or self.phase == "getup") then
-		self.timeLeft = self.timeLeft - dt
-		if self.timeLeft <= 0 then
-			self:decide()
-			return
-		end
-	end
-
 	if self.phase == "getup" and self.getUp and not self.getUp.resolved then
 		local getUp = self.getUp
 		local now = workspace:GetServerTimeNow()
@@ -1076,6 +1111,16 @@ function MatchService:heartbeat(dt: number)
 		end
 	end
 
+	-- Before the frames, so no punch is judged from a false position.
+	if self.phase == "fight" or self.phase == "getup" then
+		for _, fighter in self.fighters do
+			local track = self.tracks[fighter.userId]
+			if track then
+				MoveCheck.update(track, fighter, dt)
+			end
+		end
+	end
+
 	if self.phase == "fight" then
 		self.frameAccum = self.frameAccum + math.min(dt, 0.1)
 		local guard = 0
@@ -1085,6 +1130,15 @@ function MatchService:heartbeat(dt: number)
 			if not self:stepFrame() then
 				break
 			end
+		end
+	end
+
+	-- After the frames, so a knockdown on the last one still counts. The clock stands still while someone is down.
+	if self.mode ~= "training" and self.phase == "fight" then
+		self.timeLeft = math.max(0, self.timeLeft - dt)
+		if self.timeLeft <= 0 then
+			self:decide()
+			return
 		end
 	end
 
@@ -1129,7 +1183,7 @@ function MatchService:playerRemoving(player: Player)
 		return
 	end
 	local leaver = self:fighterById(player.UserId)
-	self:finish(if leaver then self:other(leaver) else nil, "Walkover", false)
+	self:finish(if leaver then self:other(leaver) else nil, "Walkover", false, player.UserId)
 end
 
 return MatchService

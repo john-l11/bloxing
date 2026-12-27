@@ -1,0 +1,331 @@
+BLOXING - BUG LIST
+==================
+
+Date:            26 December 2026
+Version tested:  commit c7cb2c0
+Tested by:       QA Tester, in a separate Studio test window, one player only
+
+UPDATE, 26 DECEMBER 2026 (Claude)
+Bugs 1 to 8 are fixed. Bug 9 is mostly fixed: long teleports are stopped, but a cheater
+can still jump up to about 20 studs. The cornered CPU is fixed too.
+The fixes are not committed yet. The bugs below are kept as they were written, so you can
+still learn from them.
+
+SHORT SUMMARY
+The game holds up well. Full fights, knockdowns, training, the shop and the menus all work,
+and the game's own scripts gave no errors in the console.
+9 bugs were confirmed: 2 High, 2 Medium, 5 Low.
+If you only fix two, fix BUG 3 (coins for quitting) and BUG 5 (punches that come out late).
+
+The bugs are sorted from easiest to hardest to fix, not by how bad they are.
+Line numbers are for this version. They move when you edit a file, so search for the
+function name if a line doesn't match.
+
+
+==============================================================================
+BUG 1 - The shop's CONFIRM button stays on after you switch tabs
+==============================================================================
+What happens:
+  Click BUY once and it changes to CONFIRM. Go to another tab and come back, even later,
+  and it still says CONFIRM. One click then spends the coins.
+What should happen:
+  Leaving the tab should cancel it. The code says buying takes two clicks "so a stray one
+  never spends coins".
+How to see it:
+  1. Have enough coins for one item and open the shop.
+  2. Click BUY on it once. Don't click again.
+  3. Click the Badges tab, wait, then go back to the first tab.
+  4. Click the button once. The item is bought.
+How bad:            Low
+Difficulty to fix:  Easy
+Where to look:
+  src/client/LobbyUI.luau
+  line 434 (the "confirming" variable), lines 421-423 (what a tab click does),
+  lines 465-477 (what a buy click does, in buyButton)
+What you'll learn:
+  How a variable outside a function remembers things between clicks, and why you have to
+  clear it yourself.
+Hint:
+  Find every place that sets "confirming" back to nil. Which moment is missing? Also check
+  whether the button text gets redrawn after you change the variable.
+
+
+==============================================================================
+BUG 2 - The server accepts a punch before the bell
+==============================================================================
+What happens:
+  A punch sent to the server during the "FIGHT" intro is kept, and comes out on the very
+  first moment of the fight. Normal buttons can't do this, because the client blocks them.
+  A cheater who sends messages to the server by hand can. Seen 2 out of 2 times.
+What should happen:
+  The server should ignore punches when no fight is running.
+How to see it:
+  You need a test script. During the intro, fire the CombatInput remote from the client
+  with { attack = "hook" }, then watch your boxer when the bell goes.
+How bad:            Low
+Difficulty to fix:  Easy
+Where to look:
+  src/server/MatchService.luau
+  onInput, lines 620-645 (mainly 641-644)
+  clearAttack is called at line 534, but that is before the intro starts
+What you'll learn:
+  Never trust the client. The server has to check every message itself, even when your own
+  buttons already behave.
+Hint:
+  The match always knows which phase it is in (self.phase). onInput never looks at it.
+  Careful: the low guard is meant to work through the bell, so only punches should be
+  ignored.
+
+
+==============================================================================
+BUG 3 - You earn coins by quitting
+==============================================================================
+What happens:
+  Start a CPU fight on Hard and reset your character right away. You lose by "Walkover"
+  and still get 30 coins, without throwing a punch. It even works before the bell.
+  One full round of this took under 10 seconds, so it can beat winning real fights.
+What should happen:
+  Giving up should pay nothing, or much less than a fight you really played.
+  How much is your decision.
+How to see it:
+  1. Note your coins. Start a CPU fight on Hard.
+  2. As soon as the ring appears, press Esc and choose Reset Character.
+  3. The result card says "Walkover" and "Total +30 coins".
+  (I tested by setting the character's health to 0, which the server treats the same way.)
+How bad:            High. Everything in the shop is priced in coins.
+Difficulty to fix:  Easy to Medium
+Where to look:
+  src/server/Director.luau, the pay function, lines 146-169
+  src/server/MatchService.luau, heartbeat, lines 1018-1029 (where "Walkover" is decided)
+  src/server/MatchService.luau, finish, line 406 (where it asks for the coins)
+What you'll learn:
+  How to pass information from one function to another, so the code that pays knows why the
+  fight ended.
+Hint:
+  pay only gets told who won and whether it was a draw. What else would it need to know?
+  Make sure the player who did NOT quit still gets paid.
+  Queue fights use the same function and pay 40 for a loss, but I couldn't test those.
+
+
+==============================================================================
+BUG 4 - You can win while you are knocked down
+==============================================================================
+What happens:
+  The clock keeps running while someone is on the canvas. If it hits 0 during the count,
+  the count is thrown away and whoever landed more hits wins. That can be the boxer lying
+  down, who then gets the winner's coins.
+What should happen:
+  Probably the count should finish first. This isn't in the design notes, so it's your
+  call. If you like it this way, delete this bug.
+How to see it:
+  1. Land more hits than the CPU.
+  2. Get knocked down in the last two seconds of the round, and don't press anything.
+  3. When the clock reaches 0 it says YOU WIN.
+  (To test it quickly I changed the clock and the hit count with a test script. 2 out of 2.)
+How bad:            Medium
+Difficulty to fix:  Easy to Medium
+Where to look:
+  src/server/MatchService.luau
+  heartbeat, lines 1052-1058 (the clock) and 1060-1077 (the count)
+  decide, lines 694-714 (who wins on time)
+What you'll learn:
+  How a game uses "phases" (intro, fight, getup, end) to decide what is allowed to happen
+  at each moment.
+Hint:
+  Read the "if" on line 1052 out loud. Which phases let the clock run down? Then think
+  about what should happen if there is almost no time left when they get up.
+
+
+==============================================================================
+BUG 5 - Punches come out seconds after you press them
+==============================================================================
+What happens:
+  Press a punch while your stamina bar is empty. Nothing happens, but the game remembers
+  it. When a little stamina comes back, the punch comes out by itself.
+  I measured 2 seconds once, and 7 seconds in a full fight where the CPU kept hitting me.
+  It also spends the stamina you just got back, so mashing keeps your bar near empty,
+  and it can get you hit in the middle of a punch you didn't want.
+What should happen:
+  A press with no stamina should do nothing, or only be remembered for a split second.
+How to see it:
+  1. Start a CPU fight on Easy.
+  2. Throw punches until your bar is empty and the red EMPTY text shows.
+  3. Press F (hook) once, then let go of everything.
+  4. Wait. A hook comes out on its own.
+How bad:            High. It feels like the controls are broken.
+Difficulty to fix:  Medium
+Where to look:
+  src/server/MatchService.luau
+  onInput, lines 641-644 (where the press is saved)
+  stepFrame, lines 859-870 (the only place in a running fight that clears it)
+  src/server/Combat.luau, advance, line 308 (where the punch is refused)
+What you'll learn:
+  Input buffering: fighting games remember a press for a few frames, so controls feel
+  smooth. The important part is forgetting it again.
+Hint:
+  The saved press has no age. What could you save next to it, so you can later tell that
+  it is too old? Don't remove the memory completely: combos need it, because players
+  press the next punch a little early.
+
+
+==============================================================================
+BUG 6 - The shop stays open when you walk away
+==============================================================================
+What happens:
+  You can still walk with the shop open, and it follows you across the whole plaza. It
+  also covers most of the screen, so you can't see where you're going. On a keyboard no
+  key closes it, only the mouse.
+What should happen:
+  It should close when you walk away from the shop, or you should stand still while it is
+  open.
+How to see it:
+  1. Open the shop with E.
+  2. Hold S or D for three seconds. The shop is still open, far from the counter.
+How bad:            Low
+Difficulty to fix:  Medium
+Where to look:
+  src/client/LobbyUI.luau
+  screen.open, lines 857-877
+  screen.step, lines 893-899 (this runs every frame)
+  closePanel, lines 250-257 and 778-781
+What you'll learn:
+  How to measure the distance between two points with Vector3 and .Magnitude.
+Hint:
+  When the shop opens, you could remember where the player was standing. The Friendly
+  Match window uses the same code, so test that one too.
+
+
+==============================================================================
+BUG 7 - Messages cover your coin counter on squarer screens
+==============================================================================
+What happens:
+  The black message bar ("You already have Buzzsaw.") lands on top of the coin counter.
+  It happened in my Studio window (1096 x 663) and on a simulated iPad. A wide phone
+  screen has enough room.
+What should happen:
+  The message should sit below the counter on every screen.
+How to see it:
+  1. Make the Studio game view less wide, or pick an iPad in the device simulator.
+  2. Cause a message in the plaza with the shop closed. The easiest is a test script that
+     fires the LobbyAction remote with "buy" and "allrounder".
+How bad:            Low (only looks)
+Difficulty to fix:  Medium
+Where to look:
+  src/client/LobbyUI.luau
+  lines 92-100 and 102-114 (the stage and the coin counter)
+  lines 739-758 (the message bar)
+What you'll learn:
+  AnchorPoint and Position: how Roblox decides where a box goes on different screens.
+Hint:
+  Both use a 1280 x 720 frame. Compare the AnchorPoint and Position of the two frames.
+  One is held at the middle of the screen, the other at the top. What does that do on a
+  tall screen? The shop message uses its own position (line 884), so check that too.
+
+
+==============================================================================
+BUG 8 - After resetting in a fight, the result shows over a dark plaza
+==============================================================================
+What happens:
+  Reset during a fight and the result card appears. About 5 seconds later the view jumps
+  to the plaza in the middle of the night, with the fight bars and result card still on
+  top. After 2 more seconds everything goes back to normal.
+What should happen:
+  The view should stay in the ring until the result is over, then go to the plaza in
+  daylight.
+How to see it:
+  1. Start a CPU fight and choose Reset Character.
+  2. Keep watching the result card for 7 seconds.
+How bad:            Low
+Difficulty to fix:  Medium to Hard
+Where to look:
+  src/client/FighterController.luau, camera, lines 188-231
+  src/client/init.client.luau, phaseChanged, lines 49-54 (the indoor light)
+  src/shared/Config.luau, RESULT_SECONDS, line 7
+What you'll learn:
+  Roblox brings a dead character back by itself after a few seconds
+  (Players.RespawnTime). Your code has to expect a new character at any time.
+Hint:
+  The result lasts 7 seconds. Compare that with Roblox's respawn time. There is more than
+  one good fix: when the player comes back, how long the result stays, or what the camera
+  follows. Keep the normal over-the-shoulder view during the fight.
+
+
+==============================================================================
+BUG 9 - The server believes any position a player claims
+==============================================================================
+What happens:
+  A cheater can jump across the ring in an instant, punch, and the hit counts. My test
+  script stood 27 to 36 studs away, jumped next to the CPU and threw a low jab. It
+  connected 4 out of 4 times: 3 clean hits and 1 block.
+What should happen:
+  The server should notice a move that is impossibly fast, and not count the hit or put
+  the player back.
+How to see it:
+  You need a test script that changes your own character's position during a fight.
+  Normal players can't do this.
+How bad:            Medium. It doesn't matter against the CPU, but it would ruin fights
+                    between players.
+Difficulty to fix:  Hard. Leave this one for last, or ask Claude to go through it with you.
+Where to look:
+  src/server/Combat.luau, canConnect, lines 325-349 (uses the position as it is)
+  src/server/MatchService.luau, heartbeat, lines 1091-1106 (only checks for falling)
+What you'll learn:
+  Network ownership: each player's computer moves its own character, and the server just
+  hears about it.
+Hint:
+  The server could remember where each boxer was a moment ago. How far can the fastest
+  boxer really go in that time, with a step and Fleet Feet? Leave extra room for lag, and
+  for the "Reset positions" button in training.
+
+
+==============================================================================
+NOT CONFIRMED - worth a look, but I'm not sure these are bugs
+==============================================================================
+- Small text on phones. On a simulated iPhone 14 the menus shrink to about half size, so
+  the smallest text is around 7 pixels high and the training buttons are 25 pixels high.
+  It works, but check it on a real phone. (src/client/UI.luau, autoScale, lines 172-182)
+- There is no button to leave a CPU fight once it starts. You have to reset, lose, or wait
+  for the clock. It may be on purpose. (MatchService.luau, onLeave, lines 587-591)
+- The CPU may stop fighting in a corner. The Marketer saw it once on Easy: a cornered Longarm
+  threw nothing that landed for about 55 seconds, with the player right next to it.
+  (src/server/FighterAI.luau)
+- The ring is dark at the start of some fights, then the light comes on. The Marketer saw it
+  in two fights. The cause is not known.
+- On the boxer select screen, the boxer's knuckles poke through the gloves. The Marketer saw it
+  while making the posters. Only looks. (src/client/SelectScreen.luau)
+
+
+==============================================================================
+WORKED FINE
+==============================================================================
+- Plaza: spawning, walking, signs, all four prompts, joining and leaving the queue ring.
+- Shop: tabs, prices, buying, not enough coins, owned items, double buying, Close button.
+- Friend list with nobody else in the server.
+- Boxer select: locked boxers and gear can't be used, the badge can't be picked, and
+  borrowed training gear is taken off again afterwards.
+- The difficulty picker only shows for CPU fights, and can't be changed after the start.
+- Training: all dummy modes, the 1-4 keys, reset, change boxer, leave, frame data, combos.
+- Clicking a training button does not also throw a punch.
+- Punches: all five on the keyboard, and jab and cross on the mouse.
+- Both guards stop the right punches. Holding the low guard through the bell works.
+- Counter hits, knockdowns, the count, getting up three times, and winning on time.
+- Coins on Easy, Medium and Hard, and the counter bonus with its limit of 3.
+- Holding punch and guard together, the / key in a fight, walking into the ropes, and
+  starting and leaving 6 times quickly.
+- Wrong or silly messages to the server (not-a-number, huge numbers, wrong types, items
+  you don't own) were ignored and caused no errors.
+- Simulated phone: shop, select, training, fight and get-up screens all fit.
+- Simulated Xbox: each menu starts with a button selected, and the hints show Xbox names.
+
+
+==============================================================================
+NOT TESTED
+==============================================================================
+- Anything with two real players: queue matches, invites, fight offers, friendly fights.
+- A real phone, controller or fightstick, including D-pad walking and double-tap dash.
+- Robux purchases and saving coins between sessions.
+- Every boxer against every other boxer, and every mix of gear.
+- A CPU getting up or being knocked out, a draw, and the punish bonus being paid.
+- The step: I pressed it but did not check its distance or direction.
+- How fair or hard the CPU levels feel to a real person.
+- Sound and long sessions.

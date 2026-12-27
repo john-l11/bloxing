@@ -50,7 +50,7 @@ local Config = {
 	COIN_PACKS = {
 		{ coins = 300, note = "Enough for Longarm", productId = 0 },
 		{ coins = 500, note = "Enough for any one boxer", productId = 0 },
-		{ coins = 1200, note = "Enough for every boxer", productId = 0 },
+		{ coins = 1200, note = "Enough for any two boxers", productId = 0 },
 	},
 }
 

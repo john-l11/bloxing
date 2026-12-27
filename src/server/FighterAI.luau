@@ -9,6 +9,15 @@ local FighterAI = {}
 
 -- How well it plays is in Difficulty. This is how long it holds a guessed low guard, in seconds.
 local CROUCH_MIN, CROUCH_MAX = 0.4, 0.8
+-- How often it sidesteps a punch it saw coming and chose to defend, instead of using a guard.
+local STEP_SHARE = 0.35
+-- How often it sidesteps on a guess, instead of attacking.
+local STEP_GUESS = 0.08
+-- How far it looks before backing away, and how much of that must be free. With less, it is cornered.
+local LOOK_AHEAD = 6
+local BACK_ROOM = 3
+-- How often it steps out sideways when cornered, instead of punching.
+local STEP_OUT = 0.35
 
 local function flat(from: Vector3, to: Vector3): Vector3
 	return Vector3.new(to.X - from.X, 0, to.Z - from.Z)
@@ -62,7 +71,44 @@ local function punishWith(ai: Combat.Fighter, target: Combat.Fighter, dist: numb
 	return "jab"
 end
 
-function FighterAI.decide(ai: Combat.Fighter, target: Combat.Fighter, dt: number): Combat.Input
+-- Straight to the enemy's right (1) or left (-1).
+local function sideways(toward: Vector3, side: number): Vector3
+	return (-toward):Cross(Vector3.yAxis) * side
+end
+
+-- Where a move of LOOK_AHEAD studs would really take it. The ropes stop it, but it can slide along them.
+local function slide(ai: Combat.Fighter, origin: Vector3, direction: Vector3): Vector3
+	local from = ai.root.Position - origin
+	local limit = Config.RING_LIMIT
+	local to = from + direction * LOOK_AHEAD
+	return Vector3.new(
+		math.clamp(to.X, -limit, limit) - math.clamp(from.X, -limit, limit),
+		0,
+		math.clamp(to.Z, -limit, limit) - math.clamp(from.Z, -limit, limit)
+	)
+end
+
+local function roomBehind(ai: Combat.Fighter, origin: Vector3, away: Vector3): boolean
+	return slide(ai, origin, away):Dot(away) > BACK_ROOM
+end
+
+-- The way out from the ropes: sideways, to the side with more room.
+local function wayOut(ai: Combat.Fighter, origin: Vector3, toward: Vector3): Vector3
+	local side = sideways(toward, 1)
+	local right, left = slide(ai, origin, side), slide(ai, origin, -side)
+	local best = if right.Magnitude >= left.Magnitude then right else left
+	-- Already on its way to one side: keep going, or it would turn back halfway.
+	local going = ai.humanoid.MoveDirection:Dot(side)
+	if going > 0.5 and right.Magnitude > BACK_ROOM then
+		best = right
+	elseif going < -0.5 and left.Magnitude > BACK_ROOM then
+		best = left
+	end
+	return if best.Magnitude > 0.1 then best.Unit else side
+end
+
+-- origin is the middle of the ring.
+function FighterAI.decide(ai: Combat.Fighter, target: Combat.Fighter, origin: Vector3, dt: number): Combat.Input
 	local input: Combat.Input = {
 		attack = nil,
 		block = false,
@@ -94,6 +140,21 @@ function FighterAI.decide(ai: Combat.Fighter, target: Combat.Fighter, dt: number
 			ai.readSerial = target.serial
 			ai.readBlock = math.random() < ai.boxer.aiBlock * ai.level.guard
 			ai.readLow = target.move.low ~= (math.random() < ai.level.wrongHeight)
+			ai.readStep = math.random() < STEP_SHARE and not ai.resting
+			ai.readSide = if math.random() < 0.5 then 1 else -1
+			-- Only one side beats a curved punch. It gets that wrong as often as a height.
+			if target.move.curved then
+				local right = (target.move.hand == "left") ~= (math.random() < ai.level.wrongHeight)
+				ai.readSide = if right then 1 else -1
+			end
+		end
+		-- Only while there is still time to get moving. Otherwise a guard is the better answer.
+		local inTime = target.state == "windup" and target.move.startup - target.frame >= ai.boxer.moves.step.startup
+		if ai.readBlock and ai.readStep and inTime and ai.sidestepWait <= 0 then
+			ai.readStep = false
+			input.attack = "step"
+			input.stepDir = sideways(toward, ai.readSide)
+			return input
 		end
 		if ai.readBlock then
 			input.block = ai.readLow
@@ -139,13 +200,20 @@ function FighterAI.decide(ai: Combat.Fighter, target: Combat.Fighter, dt: number
 	if punish or (ai.state == "idle" and ai.nextThink <= 0 and dist <= reach + 0.4) then
 		local wait = ai.boxer.thinkMin + math.random() * (ai.boxer.thinkMax - ai.boxer.thinkMin)
 		ai.nextThink = wait * ai.level.wait
+		local crowded = dist < preferred - 1.4 and ai.boxer.retreat and not punish
 		if dist > reach and ai.boxer.retreat then
 			input.attack = nil
 		elseif not punish and math.random() < ai.level.guess then
 			ai.crouchLeft = CROUCH_MIN + math.random() * (CROUCH_MAX - CROUCH_MIN)
-		elseif dist < preferred - 1.4 and ai.boxer.retreat and not punish then
+		elseif not punish and ai.sidestepWait <= 0 and math.random() < STEP_GUESS then
+			input.attack = "step"
+			input.stepDir = sideways(toward, if math.random() < 0.5 then 1 else -1)
+		elseif crowded and roomBehind(ai, origin, away) then
 			input.attack = "step"
 			input.stepDir = away
+		elseif crowded and math.random() < STEP_OUT then
+			input.attack = "step"
+			input.stepDir = wayOut(ai, origin, toward)
 		else
 			local roll = math.random()
 			if punish then
@@ -173,7 +241,7 @@ function FighterAI.decide(ai: Combat.Fighter, target: Combat.Fighter, dt: number
 	return input
 end
 
-function FighterAI.moveDirection(ai: Combat.Fighter, target: Combat.Fighter): Vector3
+function FighterAI.moveDirection(ai: Combat.Fighter, target: Combat.Fighter, origin: Vector3): Vector3
 	if ai.state ~= "idle" and ai.state ~= "block" then
 		return Vector3.zero
 	end
@@ -186,9 +254,12 @@ function FighterAI.moveDirection(ai: Combat.Fighter, target: Combat.Fighter): Ve
 	local preferred = ai.boxer.reach * ai.boxer.preferred + 1.2
 	local side = toward:Cross(Vector3.yAxis)
 	local orbit = side * math.sin(os.clock() * 1.4) * 0.45
+	local function backOff(): Vector3
+		return if roomBehind(ai, origin, -toward) then (-toward + orbit).Unit else wayOut(ai, origin, toward)
+	end
 
 	if ai.resting then
-		return if dist < ai.boxer.reach + 5 then (-toward + orbit).Unit else Vector3.zero
+		return if dist < ai.boxer.reach + 5 then backOff() else Vector3.zero
 	end
 	-- Long arms stop outside low range, so step in to throw one.
 	if ai.wantLow and not seesLowGuard(ai) and dist > lowReach(ai, "lowJab") - 0.3 then
@@ -198,7 +269,7 @@ function FighterAI.moveDirection(ai: Combat.Fighter, target: Combat.Fighter): Ve
 		return (toward + orbit).Unit
 	end
 	if dist < preferred - 1.15 and ai.boxer.retreat then
-		return (-toward + orbit).Unit
+		return backOff()
 	end
 	if ai.boxer.id == "outboxer" then
 		return orbit.Magnitude > 0.05 and orbit.Unit or Vector3.zero

@@ -19,6 +19,10 @@
 	or out of another one, their advantage stays negative so they start no combos, and
 	they never cause a knockdown.
 
+	A step to the side makes a punch miss if it starts late enough in the wind-up that the
+	punch is already aimed (Boxers.aimFrame), and early enough to be moving when it lands.
+	A curved punch still catches a step toward the side of the hand that throws it.
+
 	Main stamina is spent by punching and by being hit, and recovers over time.
 	A clean normal punch while it is empty is a knockdown. Grey stamina is the most that
 	main stamina can recover to. Beating the count costs some grey stamina, then
@@ -39,6 +43,10 @@ export type Move = {
 	blockstun: number,
 	-- Goes under a high guard. Only a low guard stops it.
 	low: boolean,
+	-- The hand that throws it, "left" or "right".
+	hand: string,
+	-- Swings in from that hand's side, so it catches a step that way.
+	curved: boolean,
 }
 
 export type Boxer = {
@@ -74,6 +82,10 @@ export type Boxer = {
 
 local Boxers = {}
 
+-- The same for every boxer. FighterAnimator's poses have to match.
+local RIGHT_HAND = { cross = true, lowCross = true }
+local CURVED = { hook = true }
+
 local function move(
 	id: string,
 	name: string,
@@ -100,6 +112,8 @@ local function move(
 		hitstun = hitstun,
 		blockstun = blockstun,
 		low = false,
+		hand = if RIGHT_HAND[id] then "right" else "left",
+		curved = CURVED[id] == true,
 	}
 end
 
@@ -242,6 +256,36 @@ local LIST: { Boxer } = {
 			step = move("step", "Step", 4, 1, 14, 0, 0, 3, 0, 0, 0),
 		},
 	},
+	{
+		id = "glasscannon",
+		name = "Matchstick",
+		style = "Glass cannon",
+		blurb = "Quick hands and a big finish, held together with tape. He ends fights early, one way or the other.",
+		color = Color3.fromRGB(118, 58, 150),
+		price = 500,
+		reach = 6,
+		walkSpeed = 18,
+		stepDistance = 5.5,
+		preferred = 0.5,
+		maxStamina = 60,
+		defense = 1.5,
+		getUpLoss = 32,
+		getUpDuration = 2.05,
+		getUpWindow = 0.075,
+		getUpChance = 0.7,
+		thinkMin = 0.18,
+		thinkMax = 0.4,
+		aiBlock = 0.45,
+		retreat = true,
+		moves = {
+			jab = move("jab", "Jab", 6, 3, 10, 10, 1, 3, 1, 14, 7),
+			cross = move("cross", "Cross", 9, 3, 17, 17, 2, 4, 1, 13, 8),
+			hook = move("hook", "Hook", 13, 3, 22, 24, 3, 6, 0.8, 20, 9),
+			lowJab = low("lowJab", "Low jab", 9, 3, 13, 4, 1, 1, 0.9, 12, 7),
+			lowCross = low("lowCross", "Low cross", 12, 3, 18, 6, 1, 2, 0.88, 15, 8),
+			step = move("step", "Step", 2, 1, 7, 0, 0, 2, 0, 0, 0),
+		},
+	},
 }
 
 local BY_ID: { [string]: Boxer } = {}
@@ -306,6 +350,23 @@ function Boxers.combos(boxer: Boxer): { string }
 		table.insert(out, "Jab > Hook")
 	end
 	return out
+end
+
+-- The wind-up frame a punch is aimed on. It follows any step that started earlier.
+function Boxers.aimFrame(m: Move): number
+	return math.floor(m.startup * 0.4)
+end
+
+-- The direction a step goes on in after moving a little. Keeping its angle to the enemy makes a
+-- sidestep go around them, so the dodger ends up in range to answer.
+function Boxers.turnStep(dir: Vector3, from: Vector3, to: Vector3, enemy: Vector3): Vector3
+	local before = Vector3.new(enemy.X - from.X, 0, enemy.Z - from.Z)
+	local after = Vector3.new(enemy.X - to.X, 0, enemy.Z - to.Z)
+	if before.Magnitude < 1 or after.Magnitude < 1 then
+		return dir
+	end
+	local turn = math.atan2(before:Cross(after).Y, before:Dot(after))
+	return CFrame.Angles(0, turn, 0):VectorToWorldSpace(dir)
 end
 
 function Boxers.total(m: Move): number

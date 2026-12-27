@@ -5,33 +5,20 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
+local Controls = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Controls"))
 local UI = require(script.Parent:WaitForChild("UI"))
 
 local Input = {}
 
--- Change controls in the tables below. The hints on screen read from them, so they always match.
+-- The buttons for each move are in Controls, and players can change them. The other controls are in the
+-- tables below. The hints on screen read from both, so they always match.
 
 type Remotes = {
 	CombatInput: RemoteEvent,
 	GetUpPress: RemoteEvent,
 }
 
-local ATTACKS: { [string]: { Enum.KeyCode } } = {
-	jab = { Enum.KeyCode.J, Enum.KeyCode.MouseLeftButton, Enum.KeyCode.ButtonR2 },
-	cross = { Enum.KeyCode.K, Enum.KeyCode.MouseRightButton, Enum.KeyCode.ButtonR1 },
-	hook = { Enum.KeyCode.F, Enum.KeyCode.ButtonX },
-	lowJab = { Enum.KeyCode.U, Enum.KeyCode.ButtonY },
-	lowCross = { Enum.KeyCode.I, Enum.KeyCode.ButtonA },
-	step = { Enum.KeyCode.Q, Enum.KeyCode.ButtonB },
-}
--- The low guard. The high one is automatic.
-local BLOCK_KEYS = {
-	Enum.KeyCode.LeftShift,
-	Enum.KeyCode.RightShift,
-	Enum.KeyCode.C,
-	Enum.KeyCode.ButtonL1,
-	Enum.KeyCode.ButtonL2,
-}
+local ATTACKS = { "jab", "cross", "hook", "lowJab", "lowCross", "step" }
 -- The D-pad walks, so the training shortcuts on it need this held down.
 local SHORTCUT_HOLD = Enum.KeyCode.ButtonL2
 local TRAINING: { [string]: { key: Enum.KeyCode, pad: Enum.KeyCode } } = {
@@ -44,25 +31,38 @@ local TRAINING: { [string]: { key: Enum.KeyCode, pad: Enum.KeyCode } } = {
 local DOUBLE_TAP = 0.28
 -- The server may start a dash a little late, after the punch before it. Keep its direction until then.
 local DASH_MEMORY = 0.4
-local GETUP_KEYS = { Enum.KeyCode.Space, Enum.KeyCode.ButtonA }
--- Jump keys with no job in a fight. ButtonA also jumps, but there it throws the low cross.
-local NO_JUMP_KEYS = { Enum.KeyCode.Space }
+local layout = Controls.defaults()
+-- Every binding a player can change. The twin is for the right Shift and Control.
+type Slot = { device: string, move: string, index: number, binding: InputBinding, twin: InputBinding }
+local slots: { Slot } = {}
 
-local function isPad(key: Enum.KeyCode): boolean
-	return string.find(key.Name, "^Button") ~= nil
-		or string.find(key.Name, "^DPad") ~= nil
-		or string.find(key.Name, "^Thumbstick") ~= nil
+local function keyCode(name: string?): Enum.KeyCode
+	return if name then (Enum.KeyCode :: any)[name] else Enum.KeyCode.Unknown
 end
 
--- The keys for an action on a controller or a keyboard, like "J / Left click". Empty if it has none.
-local function describe(keys: { Enum.KeyCode }, pad: boolean): string
+local function bind(slot: Slot)
+	local key = layout[slot.device][slot.move][slot.index]
+	slot.binding.KeyCode = keyCode(key)
+	slot.twin.KeyCode = keyCode(Controls.TWINS[key])
+end
+
+function Input.layout(): Controls.Layout
+	return Controls.copy(layout)
+end
+
+-- Works at once. The layout must have every move, see Controls.fill.
+function Input.setLayout(given: Controls.Layout)
+	layout = Controls.copy(given)
+	for _, slot in slots do
+		bind(slot)
+	end
+end
+
+-- The buttons for a move on a controller or a keyboard, like "J / Left click".
+local function describe(move: string, pad: boolean): string
 	local names: { string } = {}
-	for _, key in keys do
-		local name = UI.keyName(key)
-		-- Both Shift keys share a name, so only say it once.
-		if isPad(key) == pad and not table.find(names, name) then
-			table.insert(names, name)
-		end
+	for _, key in layout[if pad then "pad" else "keyboard"][move] do
+		table.insert(names, UI.keyName(keyCode(key)))
 	end
 	return table.concat(names, " / ")
 end
@@ -70,25 +70,16 @@ end
 -- One line listing every fight control.
 function Input.fightHint(pad: boolean): string
 	local parts: { string } = {}
-	for _, info in {
-		{ keys = ATTACKS.jab, title = "Jab" },
-		{ keys = ATTACKS.cross, title = "Cross" },
-		{ keys = ATTACKS.hook, title = "Hook" },
-		{ keys = ATTACKS.lowJab, title = "Low jab" },
-		{ keys = ATTACKS.lowCross, title = "Low cross" },
-		{ keys = ATTACKS.step, title = "Step" },
-		{ keys = BLOCK_KEYS, title = "Low block" },
-	} do
-		local names = describe(info.keys, pad)
-		if names ~= "" then
-			table.insert(parts, names .. "  " .. info.title)
+	for _, move in Controls.MOVES do
+		if move.id ~= "getUp" then
+			table.insert(parts, describe(move.id, pad) .. "  " .. move.name)
 		end
 	end
 	return table.concat(parts, "     ")
 end
 
 function Input.getUpHint(pad: boolean): string
-	return describe(GETUP_KEYS, pad)
+	return describe("getUp", pad)
 end
 
 function Input.trainingHint(name: string, pad: boolean): string
@@ -99,7 +90,8 @@ end
 local function context(name: string, parent: Instance): InputContext
 	local object = Instance.new("InputContext")
 	object.Name = name
-	-- Above the default player scripts, so punches and get-ups never also jump or turn the camera.
+	-- Roblox's own jump and camera controls still see these buttons. They do nothing in a match, because
+	-- MatchService turns jumping off and FighterController holds the camera.
 	object.Priority = 2000
 	object.Sink = true
 	object.Enabled = false
@@ -124,6 +116,25 @@ local function action(parent: InputContext, name: string, keys: { Enum.KeyCode }
 		binding.Parent = object
 	end
 	object.Parent = parent
+	return object
+end
+
+-- An action whose buttons the player can change.
+local function moveAction(parent: InputContext, move: string, button: GuiButton?): InputAction
+	local object = action(parent, move, {}, button)
+	for _, device in Controls.DEVICES do
+		for index in layout[device][move] do
+			local binding = Instance.new("InputBinding")
+			binding.Name = device .. index
+			local twin = Instance.new("InputBinding")
+			twin.Name = binding.Name .. "Twin"
+			local slot = { device = device, move = move, index = index, binding = binding, twin = twin }
+			bind(slot)
+			binding.Parent = object
+			twin.Parent = object
+			table.insert(slots, slot)
+		end
+	end
 	return object
 end
 
@@ -252,9 +263,7 @@ function Input.start(
 	local guard = context("GuardContext", folder)
 	guard.Sink = false
 	guard.Enabled = true
-	local block = action(guard, "block", BLOCK_KEYS, buttons.block)
-	-- Does nothing on purpose: binding the jump keys here stops them reaching the default controls.
-	action(fight, "noJump", NO_JUMP_KEYS, nil)
+	local block = moveAction(guard, "block", buttons.block)
 
 	local dashX, dashZ, dashUntil = 0, 0, 0
 	local function send(attack: string?)
@@ -279,8 +288,8 @@ function Input.start(
 		send("step")
 	end)
 
-	for name, keys in ATTACKS do
-		action(fight, name, keys, buttons[name]).Pressed:Connect(function()
+	for _, name in ATTACKS do
+		moveAction(fight, name, buttons[name]).Pressed:Connect(function()
 			if not inFight() then
 				return
 			end
@@ -297,7 +306,7 @@ function Input.start(
 			send(nil)
 		end
 	end)
-	action(getUp, "getUp", GETUP_KEYS, buttons.getUp).Pressed:Connect(function()
+	moveAction(getUp, "getUp", buttons.getUp).Pressed:Connect(function()
 		if inGetUp() then
 			remotes.GetUpPress:FireServer()
 		end

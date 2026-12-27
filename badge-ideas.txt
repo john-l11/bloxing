@@ -1,0 +1,148 @@
+BLOXING: BADGE IDEAS FOR THE NEXT TEAM MEETING
+Written 25 December 2026
+
+Status: ideas only. Nothing is built, and badges still can't be selected.
+The numbers were worked out from the game's frame data, including the new
+low punches, which aren't final. Nothing here has been playtested.
+
+A badge is a third slot at boxer select, next to gloves and shoes. Any boxer
+can wear any badge.
+
+
+SUGGESTED FIRST THREE
+---------------------
+1. Door Knocker       Works with the low punches to break up constant blocking.
+2. Catch and Return   Rewards well-timed blocks instead of holding the button.
+3. Answer the Bell    Makes the knockdown count a big moment for little code.
+
+
+THE IDEAS, BEST FIRST
+---------------------
+
+1. CATCH AND RETURN (defensive)
+   "Raise your guard at the last moment and answer first."
+   Effect:       Raise your guard within 8 frames of impact, after having it
+                 down for at least 20 frames: no chip damage, and 4 frames
+                 less blockstun.
+   How it plays: Rewards timing. Contender's jab could then punish a blocked
+                 Contender cross or hook.
+   Best on:      Buzzsaw (5-frame jab).   Least on: Ironjaw.
+   Beat it by:   Delaying your punches or going low. A glove flash and a snap
+                 sound give it away.
+   Main risk:    Buzzsaw could punish even Contender's jab. If that is too
+                 strong, use 3 frames instead of 4.
+   Work:         Medium (Combat, HUD)
+
+2. DOOR KNOCKER (aggressive)
+   "Knock three times and the guard shakes."
+   Effect:       Every third punch blocked in a row, each within 2 seconds of
+                 the last, adds 6 frames of blockstun.
+   How it plays: Breaks up constant blocking. Contender's third blocked jab
+                 goes from -3 to +3, so Contender acts first.
+   Best on:      Buzzsaw (+4, or +5 with Quick Hands).
+   Least on:     Ironjaw (-3).
+   Beat it by:   Stepping out or punching back. The guard visibly shakes on
+                 the second knock.
+   Main risk:    Too much jab pressure. Buzzsaw with Quick Hands is 2 frames
+                 short of locking someone in their guard, so never go above +7.
+   Work:         Small to medium (Combat, HUD)
+
+3. ANSWER THE BELL (get-up)
+   "Beat the count perfectly and keep more in the tank."
+   Effect:       Pressing in the middle third of the green mark costs 25% less
+                 grey stamina (Contender loses 27 instead of 36).
+   How it plays: Makes the count a test of skill.
+   Best on:      Contender and Longarm. One perfect press turns two get-ups
+                 into three.
+   Least on:     Ironjaw. The timing is about 30 ms either way, and he needs
+                 two perfect presses.
+   Beat it by:   Pressing the attack. A gold flash shows it worked, and
+                 Contender's third get-up leaves only 6 stamina.
+   Main risk:    Longer fights. The normal timing forgiveness must not make
+                 the perfect zone wider.
+   Work:         Small to medium (MatchService, Combat, HUD)
+
+4. SLIP LINE (movement)
+   "Make them miss, then step back in fast."
+   Effect:       Step out of a punch that would have reached you, and your
+                 next step within 30 frames is free and recovers in half the
+                 time.
+   How it plays: In-and-out footwork. Against a Contender hook, Contender's
+                 return jab has 4 spare frames instead of 0.
+   Best on:      Contender and Longarm.
+   Least on:     Ironjaw (his step is only 2.6 studs).
+   Beat it by:   Throwing jabs, which recover too soon to punish. The shoes
+                 glow when it is ready.
+   Main risk:    Lag, because each player's game predicts steps early.
+   Work:         Large (Combat, MatchService, FighterController)
+
+5. SECOND WIND (comeback)
+   "Once a fight, find something when you're empty."
+   Effect:       The first time a hit empties your stamina, stay free and
+                 unhit for half a second, then recover 12 stamina per second
+                 for up to 2 seconds. Punching, stepping, guarding or being
+                 hit ends it.
+   How it plays: Survive, then reset.
+   Best on:      Buzzsaw (24 stamina is 29% of his bar).
+   Least on:     Ironjaw (15% of his).
+   Beat it by:   Chasing at once. Loud breathing and a glow give it away.
+   Main risk:    Any stamina above 0 prevents the next knockdown, so it must
+                 never start while the boxer is still stunned. Bedrock Boots
+                 stretch the 24 to about 27.
+   Work:         Medium (Combat, HUD)
+
+6. OFF THE ROPES (movement)
+   "Spring out of trouble."
+   Effect:       Steps started within 2.5 studs of the ropes go 40% farther,
+                 once every 3 seconds.
+   How it plays: Makes corners escapable.
+   Best on:      Longarm (7.5 studs becomes 10.5).
+   Least on:     Ironjaw (2.6 becomes 3.6).
+   Beat it by:   Cutting off the exit. The ropes flex when it is used.
+   Main risk:    Running out the clock with a lead.
+   Work:         Medium (Combat, MatchService, FighterController)
+
+7. CORNER STOOL (stamina)
+   "Hands down, deep breath."
+   Effect:       While you stand still without guarding, stamina starts to
+                 recover after 0.8 seconds instead of 1.2.
+   How it plays: Trade safety for air.
+   Best on:      Buzzsaw (small bar).   Least on: Ironjaw.
+   Beat it by:   Hitting them. Their hands visibly drop.
+   Main risk:    It adds up. Each pause is worth 3.2 stamina, so ten pauses is
+                 32, nearly a third of Contender's bar.
+   Work:         Small to medium (Combat, FighterAnimator)
+
+8. SHOWTIME (showy)
+   "Land a combo and the crowd goes wild."
+   Effect:       A true combo of two or more hits sets off lights and a cheer,
+                 and gives back 2 stamina once per combo.
+   How it plays: Mostly for style.
+   Best on:      Buzzsaw.
+   Least on:     Ironjaw (his only combo is cross into hook).
+   Beat it by:   Avoiding the first hit.
+   Main risk:    Low. The cheapest combo costs 3 stamina, so it never makes a
+                 profit. The effect must not hide wind-ups.
+   Work:         Small to medium (MatchService, HUD, audio)
+
+
+NEEDED FIRST, WHICHEVER WE PICK
+-------------------------------
+The badge slot itself has to be built once (medium job): Gear, Types,
+SelectScreen, LobbyUI, and probably saving and Director.
+
+
+TO DECIDE AT THE MEETING
+------------------------
+- Which badges do we build first?
+- Do badges cost coins or are they earned? Suggestion: 600 coins each, with
+  Showtime earned.
+- Should CPU opponents wear badges? They wear no gear today.
+- Are once-a-fight comebacks like Second Wind welcome?
+
+
+ALSO WORTH CHECKING (not a badge)
+---------------------------------
+On paper, Ironjaw wearing Quick Hands can already land a jab straight after a
+hook, with 2 frames to spare. It doesn't seem to loop, but it should be tested
+in training.

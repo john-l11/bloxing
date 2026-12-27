@@ -6,8 +6,10 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local StarterGui = game:GetService("StarterGui")
 
+local ControlsMenu = require(script:WaitForChild("ControlsMenu"))
 local FighterAnimator = require(script:WaitForChild("FighterAnimator"))
 local FighterController = require(script:WaitForChild("FighterController"))
+local HitSounds = require(script:WaitForChild("HitSounds"))
 local HUD = require(script:WaitForChild("HUD"))
 local Input = require(script:WaitForChild("Input"))
 local LobbyUI = require(script:WaitForChild("LobbyUI"))
@@ -40,6 +42,9 @@ end
 
 local hud = HUD.new(playerGui, act)
 local lobby = LobbyUI.new(playerGui, act)
+local controls = ControlsMenu.new(playerGui, lobby.cover, function(layout)
+	remotes.SaveControls:FireServer(layout)
+end)
 local select = SelectScreen.new(playerGui, function(boxerId: string, gloves: string, shoes: string, level: string)
 	remotes.SelectBoxer:FireServer(boxerId, gloves, shoes, level)
 end, function()
@@ -50,6 +55,7 @@ local function phaseChanged(snap: Types.Snapshot?)
 	for name, value in if snap then INDOOR else outdoor do
 		(Lighting :: any)[name] = value
 	end
+	controls.allow(snap == nil)
 	lobby.setInMatch(snap ~= nil)
 end
 StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, false)
@@ -62,15 +68,23 @@ remotes:WaitForChild("Snapshot").OnClientEvent:Connect(function(snap: Types.Snap
 		phaseChanged(snap)
 	end
 	FighterAnimator.sync(snap)
+	HitSounds.sync(snap)
 	select.update(snap)
 end)
-remotes:WaitForChild("LobbyState").OnClientEvent:Connect(lobby.setState)
-remotes:WaitForChild("OpenPanel").OnClientEvent:Connect(lobby.open)
+remotes:WaitForChild("LobbyState").OnClientEvent:Connect(function(state: Types.LobbySnap)
+	controls.allow(snapshot == nil and state.offer == nil)
+	lobby.setState(state)
+end)
+remotes:WaitForChild("OpenPanel").OnClientEvent:Connect(function(name: string)
+	controls.close()
+	lobby.open(name)
+end)
 remotes:WaitForChild("Notice").OnClientEvent:Connect(lobby.notice)
 
 remotes:WaitForChild("Hit").OnClientEvent:Connect(function(event: Types.ExchangeSnap)
 	hud.hit(event)
 	FighterController.shake(event)
+	HitSounds.hit(event)
 end)
 
 Input.start(
@@ -103,6 +117,7 @@ Input.start(
 )
 
 FighterAnimator.start()
+HitSounds.start()
 
 RunService.RenderStepped:Connect(function(dt)
 	FighterController.update(dt, snapshot)

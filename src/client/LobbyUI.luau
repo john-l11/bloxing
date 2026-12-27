@@ -80,6 +80,15 @@ local function gearPicture(card: Frame, item: Gear.Item)
 	view.CurrentCamera = camera
 end
 
+-- A stand's window closes when the player is this many studs from where they opened it.
+local WALK_AWAY = 10
+
+local function playerRoot(): BasePart?
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	return if root and root:IsA("BasePart") then root else nil
+end
+
 function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 	local gui = UI.new("ScreenGui", {
 		Name = "LobbyUI",
@@ -202,12 +211,18 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 
 	-- Side panels share one frame style and close button.
 	local openName: string? = nil
+	-- Where the player stood when it opened.
+	local openedAt = Vector3.zero
+	-- The shop item that was clicked once and needs a second click.
+	local confirming: string? = nil
 	local state: Types.LobbySnap = { queued = false, queueCount = 0, offer = nil }
 	local inMatch = false
+	-- Another menu is open on top.
+	local covered = false
 	local panels: { [string]: Frame } = {}
 	-- Chat and the player list draw over our screens and take their clicks, so they only show in the open lobby.
 	local function updateCoreGui()
-		local show = not inMatch and openName == nil and state.offer == nil
+		local show = not inMatch and openName == nil and state.offer == nil and not covered
 		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Chat, show)
 		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, show)
 	end
@@ -249,6 +264,7 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 	end
 	closePanel = function()
 		openName = nil
+		confirming = nil
 		for _, frame in panels do
 			frame.Visible = false
 		end
@@ -397,6 +413,7 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 	})
 	local pages: { [string]: Frame } = {}
 	local tabs: { [string]: TextButton } = {}
+	local fillShop: () -> ()
 	local function showPage(name: string)
 		for id, page in pages do
 			page.Visible = id == name
@@ -419,7 +436,10 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 			Text = name,
 		})
 		tabs[name].Activated:Connect(function()
+			-- Leaving the page takes the first click back.
+			confirming = nil
 			showPage(name)
+			fillShop()
 		end)
 	end
 	showPage("Boxers")
@@ -431,8 +451,7 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 	end
 	local buyButtons: { [string]: TextButton } = {}
 	local prices: { [string]: number } = {}
-	local confirming: string? = nil
-	local function fillShop()
+	fillShop = function()
 		local balance = player:GetAttribute("Coins") or 0
 		for id, buy in buyButtons do
 			local price = prices[id]
@@ -476,13 +495,15 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 			fillShop()
 		end)
 	end
+	-- Side by side across the panel, however many there are.
+	local cardWidth = (958 - 14 * (#forSale - 1)) / #forSale
 	for index, boxer in forSale do
 		local accent = boxer.color:Lerp(Color3.new(1, 1, 1), 0.28)
 		local card = UI.new("Frame", {
 			Name = boxer.id,
 			Parent = pages.Boxers,
-			Position = UDim2.fromOffset(26 + (index - 1) * 324, 0),
-			Size = UDim2.fromOffset(310, 414),
+			Position = UDim2.fromOffset(26 + (index - 1) * (cardWidth + 14), 0),
+			Size = UDim2.fromOffset(cardWidth, 414),
 			BackgroundColor3 = UI.INK,
 		}, { UI.corner(10) })
 		UI.new("Frame", {
@@ -682,9 +703,11 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 		})
 		UI.label({
 			Parent = card,
-			Position = UDim2.fromOffset(18, 52),
-			Size = UDim2.fromOffset(164, 20),
+			Position = UDim2.fromOffset(18, 50),
+			Size = UDim2.fromOffset(150, 34),
 			TextSize = 13,
+			TextWrapped = true,
+			TextYAlignment = Enum.TextYAlignment.Top,
 			TextColor3 = UI.MUTED,
 			Text = pack.note,
 		})
@@ -774,10 +797,19 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 	local function updateBack()
 		backContext.Enabled = not inMatch and (openName ~= nil or state.offer ~= nil)
 	end
+	-- In the plaza it is held at the middle of the screen, like the coin counter, so it stays below that on
+	-- every screen shape. With a big window open it goes under the window instead.
+	local function placeNotice()
+		local anchor = if inMatch then 0 else 0.5
+		noticeStage.AnchorPoint = Vector2.new(0.5, anchor)
+		noticeStage.Position = UDim2.fromScale(0.5, anchor)
+		notice.Position = UDim2.new(0.5, 0, 0, if openName == "shop" or covered then 676 else 78)
+	end
 	local hidePanels = closePanel
 	closePanel = function()
 		hidePanels()
 		updateBack()
+		placeNotice()
 	end
 
 	local function focusMenu()
@@ -796,6 +828,7 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 
 	local function redraw()
 		gui.Enabled = not inMatch
+		placeNotice()
 		updateBack()
 		updateCoreGui()
 		if inMatch then
@@ -860,7 +893,10 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 		end
 		closePanel()
 		openName = name
-		confirming = nil
+		local root = playerRoot()
+		if root then
+			openedAt = root.Position
+		end
 		if name == "friendly" then
 			fillFriendly()
 		else
@@ -871,17 +907,26 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 			end
 		end
 		panels[name].Visible = true
+		placeNotice()
 		updateBack()
 		updateCoreGui()
 		focusMenu()
+	end
+
+	function screen.cover(value: boolean)
+		if value then
+			closePanel()
+		end
+		covered = value
+		placeNotice()
+		updateCoreGui()
 	end
 
 	function screen.notice(message: string)
 		noticeToken = noticeToken + 1
 		local token = noticeToken
 		notice.Text = message
-		-- Below the shop, so it never covers the tabs.
-		notice.Position = UDim2.new(0.5, 0, 0, if openName == "shop" then 676 else 78)
+		placeNotice()
 		notice.Visible = true
 		task.delay(4, function()
 			if token == noticeToken then
@@ -895,6 +940,10 @@ function LobbyUI.new(parent: Instance, act: (string, any) -> ())
 		if offer and not inMatch then
 			local left = offer.expires - workspace:GetServerTimeNow()
 			offerFill.Size = UDim2.fromScale(math.clamp(left / offerSpan, 0, 1), 1)
+		end
+		local root = if openName then playerRoot() else nil
+		if root and (root.Position - openedAt).Magnitude > WALK_AWAY then
+			closePanel()
 		end
 	end
 

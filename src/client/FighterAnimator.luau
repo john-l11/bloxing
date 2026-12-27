@@ -4,10 +4,12 @@
 -- uses, so the glove reaches full extension on the first active frame.
 -- Legs are left to the regular walk and idle animations, except when crouching behind a low guard.
 
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Boxers = require(Shared:WaitForChild("Boxers"))
 local Config = require(Shared:WaitForChild("Config"))
 local Gear = require(Shared:WaitForChild("Gear"))
 local Types = require(Shared:WaitForChild("Types"))
@@ -26,6 +28,14 @@ type Rig = {
 	guardUntil: number,
 	-- 0 standing, 1 all the way down.
 	crouch: number,
+	-- How far the upper body is turned to where a punch is going, in radians. Left is positive.
+	turn: number,
+	-- Where the last step started, and how far ahead of its root the body is drawn because of it.
+	stepFrom: Vector3,
+	shift: Vector3,
+	-- The hip joint as the walk animation left it, and what we made of it.
+	hipsBase: CFrame,
+	hipsSet: CFrame,
 }
 
 local FighterAnimator = {}
@@ -191,6 +201,10 @@ local PUNCHES: { [string]: { windup: Pose, strike: Pose } } = {
 	},
 }
 
+-- Leaning into a sidestep, for one to the boxer's own right. SLIP_LEFT is the other way.
+local SLIP_RIGHT = with({ Waist = rx(-14) * rz(-26), Neck = rz(14) })
+local SLIP_LEFT = with({ Waist = rx(-14) * rz(26), Neck = rz(-14) })
+
 -- The high guard is automatic and has no pose of its own, so a block shows for a moment longer than its stun.
 local GUARD_HOLD = 0.25
 
@@ -289,11 +303,110 @@ local function targetPose(rig: Rig): (Pose, number)
 	elseif snap.state == "idle" and os.clock() < rig.guardUntil then
 		return BLOCK, 26
 	end
+	local root = rig.model:FindFirstChild("HumanoidRootPart")
+	if snap.moveId == "step" and root and root:IsA("BasePart") then
+		local across = root.CFrame:VectorToObjectSpace(Vector3.new(snap.stepX, 0, snap.stepZ)).X
+		if math.abs(across) > 0.5 then
+			return if across > 0 then SLIP_RIGHT else SLIP_LEFT, 30
+		end
+	end
 	local punch = punchPose(rig, snap)
 	if punch then
 		return punch, 60
 	end
 	return GUARD, 16
+end
+
+-- The most a stepping boxer is drawn ahead of where this screen has them.
+local MAX_SHIFT = 3
+
+-- Another boxer's step shows up late here, so a punch they dodged would seem to go through them.
+-- This is how far behind the server their step still is on this screen.
+local function stepShift(rig: Rig): Vector3
+	local snap = rig.snap
+	local root = rig.model:FindFirstChild("HumanoidRootPart")
+	if not snap or snap.moveId ~= "step" or snap.userId == Players.LocalPlayer.UserId or not root or not root:IsA("BasePart") then
+		return Vector3.zero
+	end
+	local boxer = Gear.build(snap.boxerId, snap.gloves, snap.shoes)
+	if not boxer then
+		return Vector3.zero
+	end
+	local dir = Vector3.new(snap.stepX, 0, snap.stepZ)
+	local part = (os.clock() - rig.moveStart) / (Boxers.total(boxer.moves.step) * Config.FRAME)
+	local behind = boxer.stepDistance * math.min(part, 1) - (root.Position - rig.stepFrom):Dot(dir)
+	return dir * math.clamp(behind, 0, MAX_SHIFT)
+end
+
+local function shiftBody(rig: Rig, dt: number)
+	local root = rig.model:FindFirstChild("HumanoidRootPart")
+	local hips = rig.joints.Root
+	if not hips or not hips.Parent or not root or not root:IsA("BasePart") then
+		return
+	end
+	rig.shift = rig.shift:Lerp(stepShift(rig), 1 - math.exp(-45 * dt))
+	-- The walk animation normally sets this joint again every frame. If it didn't, start from what it last set.
+	if hips.Transform ~= rig.hipsSet then
+		rig.hipsBase = hips.Transform
+	end
+	if rig.shift.Magnitude < 0.02 then
+		rig.shift = Vector3.zero
+		if hips.Transform == rig.hipsSet then
+			hips.Transform = rig.hipsBase
+		end
+		rig.hipsSet = hips.Transform
+		return
+	end
+	hips.Transform = CFrame.new(root.CFrame:VectorToObjectSpace(rig.shift)) * rig.hipsBase
+	rig.hipsSet = hips.Transform
+end
+
+-- The farthest the upper body turns to follow a boxer who gets hit.
+local TURN_LIMIT = math.rad(75)
+-- How far to the side of the enemy a dodged punch goes at least. It needs more from the hand on the
+-- side they stepped to, which starts closer to them. A hook needs the most, because it swings back across.
+local MISS_FAR = math.rad(45)
+local MISS_NEAR = math.rad(72)
+local MISS_CURVED = math.rad(115)
+
+-- The other boxer turns late on this screen, so a punch that catches a step would seem to miss.
+-- This is how much further the punch has to turn to go where the server says it does.
+local function turnToPunch(rig: Rig): number
+	local snap = rig.snap
+	local root = rig.model:FindFirstChild("HumanoidRootPart")
+	if not snap or rig.won or not PUNCHES[snap.moveId] or not root or not root:IsA("BasePart") then
+		return 0
+	end
+	if snap.state ~= "windup" and snap.state ~= "active" and snap.state ~= "recover" then
+		return 0
+	end
+	local toEnemy = Vector3.zero
+	for _, other in rigs do
+		local enemy = other.model:FindFirstChild("HumanoidRootPart")
+		if other ~= rig and enemy and enemy:IsA("BasePart") then
+			toEnemy = (enemy.Position + other.shift - root.Position) * Vector3.new(1, 0, 1)
+		end
+	end
+	if toEnemy.Magnitude < 0.05 then
+		return 0
+	end
+	local aim = toEnemy.Unit
+	local limit = TURN_LIMIT
+	-- Only set once the punch was sidestepped. The enemy may still be drawn where they stepped from,
+	-- so swing wide of what this screen shows.
+	local missed = Vector3.new(snap.stepX, 0, snap.stepZ)
+	if missed.Magnitude > 0.5 then
+		local wide = math.atan2(aim:Cross(missed).Y, aim:Dot(missed))
+		local side = if wide < 0 then -1 else 1
+		local boxer = Gear.build(snap.boxerId, snap.gloves, snap.shoes)
+		local move = boxer and boxer.moves[snap.moveId]
+		local near = move ~= nil and move.hand == (if side > 0 then "right" else "left")
+		local least = if move and move.curved then MISS_CURVED elseif near then MISS_NEAR else MISS_FAR
+		limit = MISS_CURVED
+		aim = CFrame.Angles(0, side * math.max(math.abs(wide), least), 0):VectorToWorldSpace(aim)
+	end
+	local look = root.CFrame.LookVector
+	return math.clamp(math.atan2(look:Cross(aim).Y, look:Dot(aim)), -limit, limit)
 end
 
 -- Which fighters exist and what they are doing, from the latest snapshot.
@@ -322,6 +435,11 @@ function FighterAnimator.sync(snap: Types.Snapshot?)
 				won = false,
 				guardUntil = 0,
 				crouch = 0,
+				turn = 0,
+				stepFrom = Vector3.zero,
+				shift = Vector3.zero,
+				hipsBase = CFrame.identity,
+				hipsSet = CFrame.identity,
 			}
 			rigs[fighter.userId] = rig
 		end
@@ -338,6 +456,10 @@ function FighterAnimator.sync(snap: Types.Snapshot?)
 				elapsed = elapsed + move.startup + move.active
 			end
 			rig.moveStart = os.clock() - elapsed * Config.FRAME
+			local root = rig.model:FindFirstChild("HumanoidRootPart")
+			if root and root:IsA("BasePart") then
+				rig.stepFrom = root.Position
+			end
 		end
 		rig.snap = fighter
 		if fighter.state == "blockstun" and not fighter.guardLow then
@@ -364,14 +486,16 @@ function FighterAnimator.start()
 			end
 			local target, rate = targetPose(rig)
 			local alpha = 1 - math.exp(-rate * dt)
+			rig.turn = rig.turn + (turnToPunch(rig) - rig.turn) * (1 - math.exp(-60 * dt))
 			for _, name in JOINTS do
 				rig.current[name] = rig.current[name]:Lerp(target[name], alpha)
 				local joint = rig.joints[name]
 				if joint and joint.Parent then
-					joint.Transform = rig.current[name]
+					joint.Transform = if name == "Waist" then CFrame.Angles(0, rig.turn, 0) * rig.current[name] else rig.current[name]
 				end
 			end
 			crouch(rig, dt)
+			shiftBody(rig, dt)
 		end
 	end)
 end

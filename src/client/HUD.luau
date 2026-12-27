@@ -19,6 +19,7 @@ type Side = {
 	frame: Frame,
 	name: TextLabel,
 	detail: TextLabel,
+	advice: TextLabel,
 	fill: Frame,
 	grey: Frame,
 	ghost: Frame,
@@ -42,6 +43,10 @@ end
 
 -- "Win +90, Counters 2 x 10, Punishes 3 x 5 (max)"
 local function rewardParts(info: Types.ResultSnap, reward: Types.RewardSnap): string
+	-- Only quitting pays nothing.
+	if reward.total == 0 then
+		return "Leaving a fight early pays nothing"
+	end
 	local outcome = if info.draw then "Draw" elseif info.winnerId == player.UserId then "Win" else "Loss"
 	local parts = { outcome .. " +" .. reward.base }
 	local function add(name: string, count: number, bonus: { coins: number, max: number })
@@ -101,10 +106,23 @@ local function buildSide(parent: Instance, flip: boolean): Side
 		TextXAlignment = align,
 		TextStrokeTransparency = 0.7,
 	})
-	return { frame = frame, name = name, detail = detail, fill = fill, grey = grey, ghost = ghost, ghostValue = 1, flip = flip }
+	local advice = UI.label({
+		Name = "Advice",
+		Parent = frame,
+		Position = UDim2.fromOffset(0, 76),
+		Size = UDim2.new(1, 0, 0, 24),
+		Font = UI.BOLD,
+		TextSize = 20,
+		TextColor3 = UI.GOLD,
+		TextXAlignment = align,
+		TextStrokeTransparency = 0.5,
+		Text = "Back away to recover",
+		Visible = false,
+	})
+	return { frame = frame, name = name, detail = detail, advice = advice, fill = fill, grey = grey, ghost = ghost, ghostValue = 1, flip = flip }
 end
 
-local function updateSide(side: Side, fighter: Types.FighterSnap?, dt: number, level: string)
+local function updateSide(side: Side, fighter: Types.FighterSnap?, dt: number, level: string, mine: boolean)
 	side.frame.Visible = fighter ~= nil
 	if not fighter then
 		side.ghostValue = 1
@@ -139,6 +157,7 @@ local function updateSide(side: Side, fighter: Types.FighterSnap?, dt: number, l
 	end
 	local empty = fighter.stamina <= 0 and fighter.state ~= "down"
 	side.detail.Text = if empty then "EMPTY   A clean jab, cross or hook is a knockdown" else detail
+	side.advice.Visible = empty and mine
 	side.detail.TextColor3 = if empty then UI.RED:Lerp(UI.CREAM, 0.35) else UI.CREAM
 end
 
@@ -454,8 +473,8 @@ function HUD.new(parent: Instance, act: (string, any) -> ())
 		end
 		local input = UserInputService.PreferredInput
 		local you = snap.you
-		updateSide(left, you or snap.fighters[1], dt, "")
-		updateSide(right, if you then snap.opponent else snap.fighters[2], dt, snap.level)
+		updateSide(left, you or snap.fighters[1], dt, "", you ~= nil)
+		updateSide(right, if you then snap.opponent else snap.fighters[2], dt, snap.level, false)
 
 		local hasFight = #snap.fighters > 0
 		timer.Visible = hasFight

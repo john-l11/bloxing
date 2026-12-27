@@ -26,6 +26,8 @@ local dashSpeed = 0
 local predictedUntil = 0
 local shakeAmount = 0
 local orbiting = false
+-- The fight camera's last view. The result keeps it once a boxer is gone.
+local lastView: CFrame? = nil
 
 local function modelByUserId(userId: number): Model?
 	for _, child in workspace:GetChildren() do
@@ -147,6 +149,8 @@ function FighterController.update(dt: number, snap: Snapshot?)
 		end
 	end
 
+	local opponent = modelByUserId(snap.opponent and snap.opponent.userId or 0)
+	local oppRoot = rootOf(opponent)
 	if dashLeft > 0 then
 		local step = math.min(dashLeft, dashSpeed * dt)
 		local nextPos = root.Position + dashDir * step
@@ -155,12 +159,13 @@ function FighterController.update(dt: number, snap: Snapshot?)
 			nextPos.Y,
 			math.clamp(nextPos.Z, snap.origin.Z - Config.RING_LIMIT, snap.origin.Z + Config.RING_LIMIT)
 		)
+		if oppRoot then
+			dashDir = Boxers.turnStep(dashDir, root.Position, nextPos, oppRoot.Position)
+		end
 		root.CFrame = CFrame.new(nextPos) * root.CFrame.Rotation
 		dashLeft = dashLeft - step
 	end
 
-	local opponent = modelByUserId(snap.opponent and snap.opponent.userId or 0)
-	local oppRoot = rootOf(opponent)
 	local focus = if oppRoot then oppRoot.Position else root.Position + root.CFrame.LookVector * 8
 	local flat = Vector3.new(focus.X - root.Position.X, 0, focus.Z - root.Position.Z)
 	if oppRoot and flat.Magnitude < MIN_GAP and snap.phase == "fight" then
@@ -174,6 +179,12 @@ function FighterController.update(dt: number, snap: Snapshot?)
 		) * root.CFrame.Rotation
 		flat = Vector3.new(focus.X - root.Position.X, 0, focus.Z - root.Position.Z)
 	end
+	-- A punch the other boxer sidestepped keeps going where it was aimed. The server says where.
+	local punching = you.moveId ~= "step" and (you.state == "windup" or you.state == "active" or you.state == "recover")
+	local aim = Vector3.new(you.stepX, 0, you.stepZ)
+	if punching and aim.Magnitude > 0.5 then
+		flat = aim
+	end
 	if flat.Magnitude > 0.05 and snap.phase ~= "end" and you.state ~= "down" and you.state ~= "getup" then
 		root.CFrame = CFrame.lookAt(root.Position, root.Position + flat)
 	end
@@ -185,9 +196,28 @@ function FighterController.shake(event: Types.ExchangeSnap)
 	end
 end
 
+-- Only a boxer's fight character has their id on it. A new one doesn't.
+local function bothInRing(snap: Snapshot): boolean
+	for _, fighter in snap.fighters do
+		local model = modelByUserId(fighter.userId)
+		local humanoid = model and model:FindFirstChildOfClass("Humanoid")
+		if not rootOf(model) or not humanoid or humanoid.Health <= 0 then
+			return false
+		end
+	end
+	return true
+end
+
 function FighterController.camera(snap: Snapshot?, dt: number)
 	local current = workspace.CurrentCamera
 	if not current then
+		return
+	end
+	-- Roblox brings a boxer who reset back in the plaza before the result is over. Don't follow them there.
+	if snap and snap.phase == "end" and lastView and not bothInRing(snap) then
+		orbiting = true
+		current.CameraType = Enum.CameraType.Scriptable
+		current.CFrame = lastView
 		return
 	end
 	local character = player.Character
@@ -205,6 +235,7 @@ function FighterController.camera(snap: Snapshot?, dt: number)
 		return
 	end
 	if not fighting or not snap or not root then
+		lastView = nil
 		if orbiting then
 			orbiting = false
 			current.CameraType = Enum.CameraType.Custom
@@ -228,6 +259,7 @@ function FighterController.camera(snap: Snapshot?, dt: number)
 	shakeAmount = shakeAmount * math.exp(-9 * dt)
 	local jolt = Vector3.new(math.random() - 0.5, math.random() - 0.5, math.random() - 0.5) * shakeAmount
 	current.CFrame = CFrame.lookAt(camPos + jolt, focus + Vector3.new(0, 1.6, 0) + jolt)
+	lastView = CFrame.lookAt(camPos, focus + Vector3.new(0, 1.6, 0))
 end
 
 return FighterController

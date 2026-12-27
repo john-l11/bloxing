@@ -55,8 +55,15 @@ export type Fighter = {
 	-- Training dummies only: no high guard, so combos can be practised.
 	open: boolean,
 	serial: number,
+	-- Where a step goes. For a punch that was sidestepped, where it is aimed instead of at the enemy.
 	stepDir: Vector3,
 	dashLeft: number,
+	-- The enemy punch this boxer has sidestepped, by serial.
+	slipped: number,
+	-- Frames until a sidestep can dodge again.
+	sidestepWait: number,
+	-- Frames this player's inputs take to arrive.
+	lagFrames: number,
 	knockdowns: number,
 	pendingStun: Stun?,
 	nextThink: number,
@@ -66,6 +73,9 @@ export type Fighter = {
 	readSerial: number,
 	readBlock: boolean,
 	readLow: boolean,
+	-- AI only: whether it answers that move with a sidestep, and to which side.
+	readStep: boolean,
+	readSide: number,
 	-- AI only: the last enemy move it could punish, and whether it chose to.
 	punishSerial: number,
 	willPunish: boolean,
@@ -176,6 +186,9 @@ function Combat.newFighter(model: Model, boxer: Boxer, userId: number, displayNa
 		serial = 0,
 		stepDir = Vector3.zero,
 		dashLeft = 0,
+		slipped = -1,
+		sidestepWait = 0,
+		lagFrames = 0,
 		knockdowns = 0,
 		pendingStun = nil,
 		nextThink = 0.4,
@@ -183,6 +196,8 @@ function Combat.newFighter(model: Model, boxer: Boxer, userId: number, displayNa
 		readSerial = -1,
 		readBlock = false,
 		readLow = false,
+		readStep = false,
+		readSide = 1,
 		punishSerial = -1,
 		willPunish = false,
 		followSerial = -1,
@@ -238,6 +253,7 @@ function Combat.startMove(fighter: Fighter, moveId: string, stepDir: Vector3)
 	fighter.didHit = false
 	fighter.frame = 0
 	fighter.pendingStun = nil
+	fighter.stepDir = Vector3.zero
 	if moveId == "step" then
 		local flat = Vector3.new(stepDir.X, 0, stepDir.Z)
 		if flat.Magnitude < 0.05 then
@@ -257,6 +273,9 @@ end
 function Combat.advance(fighter: Fighter, input: Input): boolean
 	if fighter.invuln > 0 then
 		fighter.invuln = fighter.invuln - 1
+	end
+	if fighter.sidestepWait > 0 then
+		fighter.sidestepWait = fighter.sidestepWait - 1
 	end
 
 	local state = fighter.state
@@ -322,9 +341,70 @@ function Combat.advance(fighter: Fighter, input: Input): boolean
 	return false
 end
 
+-- A step to the side can only dodge if the last one started at least this many frames ago. One that
+-- comes sooner still moves, but starts the wait again, so mashing steps doesn't dodge.
+Combat.SIDESTEP_WAIT = 40
+
+-- How far a step may point away from straight sideways and still count as one: 45 degrees.
+local SIDEWAYS = 0.7
+-- A sidestepped punch also swings this much wide, so it never looks like it landed.
+local MISS_ANGLE = math.rad(20)
+
+-- 1 for a step to the enemy's right, -1 to their left, 0 for one that isn't sideways.
+function Combat.stepSide(stepDir: Vector3, enemy: Vector3, own: Vector3): number
+	local line = Vector3.new(own.X - enemy.X, 0, own.Z - enemy.Z)
+	if line.Magnitude < 0.05 then
+		return 0
+	end
+	local across = stepDir:Dot(line.Unit:Cross(Vector3.yAxis))
+	return if math.abs(across) < SIDEWAYS then 0 else math.sign(across)
+end
+
+-- Whether a step starting now, to this side, makes the enemy's punch miss.
+function Combat.canSlip(stepper: Fighter, enemy: Fighter, side: number): boolean
+	local punch = enemy.move
+	if side == 0 or not punch or punch.damage <= 0 then
+		return false
+	end
+	local untilHit: number
+	if enemy.state == "windup" and enemy.frame >= Boxers.aimFrame(punch) then
+		untilHit = punch.startup + 1 - enemy.frame
+	elseif enemy.state == "active" and enemy.frame == 0 then
+		untilHit = 1
+	else
+		return false
+	end
+	if punch.curved and side == (if punch.hand == "right" then 1 else -1) then
+		return false
+	end
+	-- The step has to be moving by then. A late message is forgiven, but only up to that.
+	return stepper.boxer.moves.step.startup - stepper.lagFrames <= untilHit
+end
+
+-- Call on the frame a step starts. If it dodges, that one punch can't land any more.
+function Combat.sidestep(stepper: Fighter, enemy: Fighter)
+	if stepper.moveId ~= "step" then
+		return
+	end
+	local own, other = stepper.root.Position, enemy.root.Position
+	local side = Combat.stepSide(stepper.stepDir, other, own)
+	if side == 0 then
+		return
+	end
+	local rested = stepper.sidestepWait <= 0
+	stepper.sidestepWait = Combat.SIDESTEP_WAIT
+	if not rested or not Combat.canSlip(stepper, enemy, side) then
+		return
+	end
+	stepper.slipped = enemy.serial
+	local line = Vector3.new(own.X - other.X, 0, own.Z - other.Z).Unit
+	-- Turning left is positive, and the miss goes the other way from the step.
+	enemy.stepDir = CFrame.Angles(0, side * MISS_ANGLE, 0):VectorToWorldSpace(line)
+end
+
 function Combat.canConnect(attacker: Fighter, defender: Fighter): boolean
 	local move = attacker.move
-	if not move or move.damage <= 0 or attacker.didHit then
+	if not move or move.damage <= 0 or attacker.didHit or defender.slipped == attacker.serial then
 		return false
 	end
 	if defender.invuln > 0 or defender.state == "down" or defender.state == "getup" then

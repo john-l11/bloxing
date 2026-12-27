@@ -143,14 +143,17 @@ local function sendHome(player: Player)
 	end)
 end
 
-local function pay(match: any, winnerId: number, draw: boolean): { [number]: Types.RewardSnap }
+-- Whoever quits earns nothing at all, so resetting is never a quick way to coins.
+local function pay(match: any, winnerId: number, draw: boolean, quitterId: number?): { [number]: Types.RewardSnap }
 	local paid: { [number]: Types.RewardSnap } = {}
 	local rates = Config.REWARDS[match.mode]
 	if rates then
 		local multiplier = if match.mode == "cpu" then Config.LEVEL_REWARDS[match.lock:level().id] else 1
 		local bonus = Config.HIT_BONUS
 		for _, player in match.players do
-			if player.Parent then
+			if player.UserId == quitterId then
+				paid[player.UserId] = { base = 0, counters = 0, punishes = 0, total = 0 }
+			elseif player.Parent then
 				local amount = if not draw and winnerId == player.UserId then rates.win else rates.loss
 				local base = math.floor(amount * multiplier + 0.5)
 				local counters, punishes = 0, 0
@@ -182,8 +185,8 @@ local function startMatch(mode: string, players: { Player })
 		end,
 		equipped = Profiles.equipped,
 		equip = Profiles.equip,
-		onResult = function(winnerId: number, draw: boolean)
-			return pay(match, winnerId, draw)
+		onResult = function(winnerId: number, draw: boolean, quitterId: number?)
+			return pay(match, winnerId, draw, quitterId)
 		end,
 		onClosed = function(notice: string?)
 			running[match] = nil

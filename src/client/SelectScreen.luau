@@ -45,9 +45,10 @@ type Dropdown = {
 
 local SelectScreen = {}
 
-local CARD_W = 292
+-- Every card has to fit side by side, as wide as the dropdowns under them.
+local CARD_GAP = 12
+local CARD_W = math.min(292, math.floor((1216 + CARD_GAP) / #Boxers.list()) - CARD_GAP)
 local CARD_H = 438
-local CARD_GAP = 16
 
 local player = Players.LocalPlayer
 
@@ -57,7 +58,7 @@ end
 
 -- Numbers changed by gear are gold.
 local function moveTable(parent: Instance, y: number, boxer: Boxers.Boxer, base: Boxers.Boxer)
-	local columns = { { 18, 60 }, { 74, 56 }, { 136, 64 }, { 206, 68 } }
+	local columns = { { 18, 42 }, { 58, 53 }, { 116, 54 }, { 168, 47 } }
 	local function row(rowY: number, cells: { string }, color: Color3, font: Enum.Font, plain: { string }?)
 		for index, text in cells do
 			UI.label({
@@ -192,7 +193,7 @@ function SelectScreen.new(parent: Instance, onPick: (string, string, string, str
 
 		local viewport = UI.new("ViewportFrame", {
 			Parent = card,
-			Size = UDim2.new(1, 0, 0, 126),
+			Size = UDim2.new(1, 0, 0, 118),
 			BackgroundColor3 = accent,
 			Ambient = Color3.fromRGB(170, 164, 170),
 			LightColor = Color3.fromRGB(255, 244, 226),
@@ -201,7 +202,7 @@ function SelectScreen.new(parent: Instance, onPick: (string, string, string, str
 
 		UI.label({
 			Parent = card,
-			Position = UDim2.fromOffset(18, 132),
+			Position = UDim2.fromOffset(18, 119),
 			Size = UDim2.new(1, -36, 0, 38),
 			Text = string.upper(boxer.name),
 			Font = UI.HEAD,
@@ -209,17 +210,16 @@ function SelectScreen.new(parent: Instance, onPick: (string, string, string, str
 		})
 		UI.label({
 			Parent = card,
-			Position = UDim2.fromOffset(18, 136),
-			Size = UDim2.new(1, -36, 0, 34),
+			Position = UDim2.fromOffset(18, 155),
+			Size = UDim2.new(1, -36, 0, 18),
 			Text = boxer.style,
-			TextSize = 15,
+			TextSize = 14,
 			TextColor3 = UI.MUTED,
-			TextXAlignment = Enum.TextXAlignment.Right,
 		})
 		UI.label({
 			Parent = card,
-			Position = UDim2.fromOffset(18, 172),
-			Size = UDim2.new(1, -36, 0, 66),
+			Position = UDim2.fromOffset(18, 175),
+			Size = UDim2.new(1, -36, 0, 64),
 			Text = boxer.blurb,
 			TextSize = 13,
 			TextWrapped = true,
@@ -306,7 +306,7 @@ function SelectScreen.new(parent: Instance, onPick: (string, string, string, str
 		local button = UI.new("TextButton", {
 			BackgroundColor3 = UI.PANEL,
 			Text = "",
-			SelectionOrder = 5,
+			SelectionOrder = 8,
 		}, { UI.corner(8), stroke })
 		local strip = UI.new("Frame", {
 			Parent = button,

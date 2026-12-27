@@ -1,9 +1,10 @@
 --!strict
 
--- Coins, owned boxers and gear, and what is equipped. Clients read them from player attributes:
--- Coins, Owns_<id> and Equipped_<slot>.
+-- Coins, owned boxers and gear, what is equipped, and changed controls. Clients read them from player
+-- attributes: Coins, Owns_<id>, Equipped_<slot> and Controls.
 
 local DataStoreService = game:GetService("DataStoreService")
+local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -11,6 +12,7 @@ local RunService = game:GetService("RunService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Boxers = require(Shared:WaitForChild("Boxers"))
 local Config = require(Shared:WaitForChild("Config"))
+local Controls = require(Shared:WaitForChild("Controls"))
 local Gear = require(Shared:WaitForChild("Gear"))
 
 type Profile = {
@@ -20,6 +22,9 @@ type Profile = {
 	-- What was worn last, by slot.
 	equipped: { [string]: string },
 	equippedChanged: boolean,
+	-- Only the tabs that aren't the defaults. See Controls.
+	controls: Controls.Layout,
+	controlsChanged: boolean,
 	-- Coins earned or spent since the last save. Saves add this to the stored total instead of
 	-- replacing it, so two servers saving the same player can't wipe out each other's changes.
 	delta: number,
@@ -33,6 +38,7 @@ type Saved = {
 	coins: number,
 	owned: { [string]: boolean },
 	equipped: { [string]: string },
+	controls: Controls.Layout,
 	-- Ids of the latest Robux purchases already paid out, oldest first.
 	receipts: { string },
 }
@@ -65,10 +71,11 @@ local function publish(player: Player, profile: Profile)
 	for _, slot in Gear.SLOTS do
 		player:SetAttribute("Equipped_" .. slot, profile.equipped[slot] or "")
 	end
+	player:SetAttribute("Controls", HttpService:JSONEncode(profile.controls))
 end
 
 local function readSaved(data: any): Saved
-	local saved: Saved = { coins = Config.STARTING_COINS, owned = {}, equipped = {}, receipts = {} }
+	local saved: Saved = { coins = Config.STARTING_COINS, owned = {}, equipped = {}, controls = {}, receipts = {} }
 	if type(data) == "table" then
 		if type(data.coins) == "number" then
 			saved.coins = data.coins
@@ -79,6 +86,7 @@ local function readSaved(data: any): Saved
 		if type(data.equipped) == "table" then
 			saved.equipped = table.clone(data.equipped)
 		end
+		saved.controls = Controls.check(data.controls)
 		if type(data.receipts) == "table" then
 			saved.receipts = table.clone(data.receipts)
 		end
@@ -103,6 +111,8 @@ local function commit(player: Player, profile: Profile, purchase: { id: string, 
 	local owned = table.clone(profile.owned)
 	local equipped = if profile.equippedChanged then table.clone(profile.equipped) else nil
 	profile.equippedChanged = false
+	local controls = if profile.controlsChanged then profile.controls else nil
+	profile.controlsChanged = false
 
 	local ok, result
 	local fresh = false
@@ -118,6 +128,9 @@ local function commit(player: Player, profile: Profile, purchase: { id: string, 
 				end
 				if equipped then
 					written.equipped = equipped
+				end
+				if controls then
+					written.controls = controls
 				end
 				fresh = purchase ~= nil and table.find(written.receipts, purchase.id) == nil
 				if purchase and fresh then
@@ -146,6 +159,9 @@ local function commit(player: Player, profile: Profile, purchase: { id: string, 
 		if not profile.equippedChanged then
 			profile.equipped = written.equipped
 		end
+		if not profile.controlsChanged then
+			profile.controls = written.controls
+		end
 		profile.loaded = true
 		if player.Parent then
 			publish(player, profile)
@@ -153,6 +169,7 @@ local function commit(player: Player, profile: Profile, purchase: { id: string, 
 	else
 		profile.delta = profile.delta + delta
 		profile.equippedChanged = profile.equippedChanged or equipped ~= nil
+		profile.controlsChanged = profile.controlsChanged or controls ~= nil
 		profile.dirty = true
 		warn("[Bloxing] Could not save " .. player.Name .. ": " .. tostring(result))
 	end
@@ -180,6 +197,8 @@ local function load(player: Player)
 		owned = {},
 		equipped = {},
 		equippedChanged = false,
+		controls = {},
+		controlsChanged = false,
 		delta = 0,
 		loaded = not storeOk,
 		dirty = false,
@@ -201,6 +220,7 @@ local function load(player: Player)
 			profile.coins = saved.coins
 			profile.owned = saved.owned
 			profile.equipped = saved.equipped
+			profile.controls = saved.controls
 			profile.loaded = true
 		else
 			-- The next save that works also reads the stored data, so keep trying in autosave.
@@ -252,6 +272,20 @@ function Profiles.equip(player: Player, gear: { [string]: string })
 		profile.dirty = true
 		publish(player, profile)
 	end
+end
+
+-- Takes a layout that passed Controls.check. Returns false while the profile is still loading.
+function Profiles.setControls(player: Player, layout: Controls.Layout): boolean
+	local profile = profiles[player]
+	if not profile then
+		return false
+	end
+	-- Always a new table, so a save that is running keeps what it started with.
+	profile.controls = Controls.changes(layout)
+	profile.controlsChanged = true
+	profile.dirty = true
+	publish(player, profile)
+	return true
 end
 
 function Profiles.addCoins(player: Player, amount: number)
