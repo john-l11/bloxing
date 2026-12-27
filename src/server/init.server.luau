@@ -1,27 +1,34 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local Ring = require(script:WaitForChild("Ring"))
-local MatchService = require(script:WaitForChild("MatchService"))
+local ControlSaves = require(script:WaitForChild("ControlSaves"))
+local Director = require(script:WaitForChild("Director"))
+local Profiles = require(script:WaitForChild("Profiles"))
+local Purchases = require(script:WaitForChild("Purchases"))
 
 local folder = Instance.new("Folder")
 folder.Name = "Remotes"
-folder.Parent = ReplicatedStorage
 
-local function remote(name: string): RemoteEvent
+local remotes = {}
+for _, name in {
+	"CombatInput",
+	"SelectBoxer",
+	"GetUpPress",
+	"Snapshot",
+	"Hit",
+	"LobbyAction",
+	"LobbyState",
+	"OpenPanel",
+	"Notice",
+	"SaveControls",
+} do
 	local event = Instance.new("RemoteEvent")
 	event.Name = name
 	event.Parent = folder
-	return event
+	remotes[name] = event
 end
+folder.Parent = ReplicatedStorage
 
-Ring.build()
-
-local match = MatchService.new({
-	CombatInput = remote("CombatInput"),
-	SelectBoxer = remote("SelectBoxer"),
-	GetUpPress = remote("GetUpPress"),
-	Snapshot = remote("Snapshot"),
-	Hit = remote("Hit"),
-})
-
-match:run()
+Profiles.start()
+Purchases.start(remotes.Notice)
+ControlSaves.start(remotes.SaveControls)
+Director.start(remotes)

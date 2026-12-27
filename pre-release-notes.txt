@@ -1,0 +1,162 @@
+BLOXING - PRE-RELEASE NOTES
+===========================
+
+Date:            26 December 2026
+Version tested:  commit c7cb2c0 plus today's fixes, which are not committed yet
+Tested by:       QA Tester, in a separate Studio test window, one player only
+
+How to read this:
+  SEEN    = I saw it happen in a running game.
+  TESTED  = I ran the game's real fight code in a test script, not in a normal fight.
+  CODE    = I only worked it out by reading the code.
+
+My fights were played by a test script pressing the buttons, not by a person. So I can say
+what works, but not how it feels.
+
+
+==============================================================================
+1. VERDICT
+==============================================================================
+READY FOR PLAYTEST 1.
+
+Today's fixes work and I found nothing that they broke. I played 11 full fights with all
+five boxers and all three levels. There were no script errors and no endless combos.
+
+What is left is small, see part 3. The biggest unknown is not a bug: nobody has played this
+with two real players yet. That is what playtest 1 is for, so do the checklist in part 5
+first.
+
+
+==============================================================================
+2. WHAT IS FIXED
+==============================================================================
+FROM THE LAST TEST
+  NEW 1  Mashing the step button dodged almost everything.          FIXED
+         Mashing gave 3 dodges in 279 steps, in five matchups. It also emptied the
+         stamina bar, and 4 of the 5 boxers were knocked down within 22 seconds. (SEEN)
+  NEW 2  An empty stamina bar felt broken.                          FIXED
+         "Back away to recover" shows under your bar. The rules are the same. (SEEN)
+  NEW 3  Dodged punches looked like hits.                           FIXED
+         Now they swing wide, on both sides and with all five boxers. About 2 in 80
+         dodged punches still came close to touching. (SEEN)
+  NEW 4  Matchstick's cross could combo into his hook.              FIXED
+         It no longer does on a normal hit, also with Quick Hands. After a counter hit
+         it still works, as it does for every boxer. (TESTED)
+  NEW 5  A cornered CPU stopped fighting.                           FIXED
+         Longarm and Matchstick now punch or step out, on all three levels. Easy Longarm
+         is still shy, see part 3. (SEEN)
+
+FROM BUGS.TXT
+  BUG 1  CONFIRM stayed on after changing tabs                      FIXED (SEEN)
+  BUG 2  Punches before the bell counted                            FIXED (SEEN)
+  BUG 3  Coins for quitting                                         FIXED, pays 0 (SEEN)
+  BUG 4  The clock ran while someone was down                       FIXED (SEEN)
+         It stops at once, doesn't jump, and goes on after the get-up. I also tried a
+         knockdown with almost no time left: the count came first, then time ran out.
+  BUG 5  Punches came out seconds late                              FIXED (SEEN)
+         Combos pressed early still work with all five boxers.
+  BUG 6  The shop stayed open when you walked away                  FIXED (SEEN)
+  BUG 7  Messages covered the coins and the Controls button         FIXED (SEEN)
+         Shop checked at computer, phone and iPad size, controls menu at computer and
+         phone size. The coin pack text fits next to its button too.
+  BUG 8  Dark plaza after a reset                                   FIXED (SEEN)
+  BUG 9  The server believed any position                           MOSTLY FIXED (SEEN)
+         A jump of 28 studs was put back. Jumps of 12 and 24 studs still got through.
+         That is known and accepted for now.
+
+ALSO CHECKED AND FINE
+  - Wins, losses, a draw, knockouts, a missed count, and get-ups by both boxers. (SEEN)
+    For the draw and some of the knockdowns I set the numbers with a script.
+  - Coins were right in every fight, with the level and the bonuses counted in. (SEEN)
+  - The new position check never pulled back an honest boxer. That includes Longarm in
+    Fleet Feet stepping 124 times, also into the ropes. (SEEN, without internet lag)
+  - Training: dummy setting, change boxer, frame bars, leaving. It pays nothing. (SEEN)
+  - Controls menu: trading two buttons, using them in training, and reset. (SEEN)
+
+
+==============================================================================
+3. STILL OPEN
+==============================================================================
+Worst first. None of these should stop playtest 1.
+
+------------------------------------------------------------------------------
+1 - Easy Longarm barely punches when you keep walking into him
+------------------------------------------------------------------------------
+What happens (SEEN):
+  I pushed him into a corner and kept walking at him. In 12 seconds he punched only 1 or 2
+  times and stepped away 5 or 6 times. If you stand still he punches 4 or 5 times.
+  On Medium he punched 2 to 5 times, on Hard 5 or 6.
+How bad:       Low. It is the Easy level, and he does get out of the corner.
+Where to look:
+  src/server/FighterAI.luau, decide, the lines with "crowded"
+Hint:
+  How often does he step when you are too close and there is room behind him? Compare that
+  with STEP_OUT, which is used when there is no room.
+
+------------------------------------------------------------------------------
+2 - The position check with bad internet
+------------------------------------------------------------------------------
+What could happen (CODE):
+  If a player's connection freezes for more than about half a second while they step
+  nonstop, the check could pull them back although they did nothing wrong. I had no lag, so
+  I never saw it. Ask your testers if they were ever pulled back.
+Where to look:
+  src/server/MoveCheck.luau, MAX_SAVED
+
+------------------------------------------------------------------------------
+Small things (all Low). I did not test these again, but their code has not changed.
+------------------------------------------------------------------------------
+- Stepping into the ropes still dodges, even if you hardly move.
+- The ring can be dark for a moment when a fight starts. I saw it once in the last test.
+- Knuckles poke through the gloves.
+- Matchstick's price sign in the shop is half hidden when you look from the side.
+- Text on phones is very small.
+- There is no button to leave a CPU fight.
+
+
+==============================================================================
+MATCHSTICK'S BALANCE NOW
+==============================================================================
+I let the CPU play both sides, 90 fights for each pair (TESTED). Look at the pattern and
+not at the exact numbers. With 90 fights they can easily be 10% off.
+
+  Matchstick wins against:    Easy   Medium   Hard
+    Contender                  44%     49%     44%
+    Longarm                    81%     67%     46%
+    Buzzsaw                    41%     32%     41%
+    Ironjaw                    51%     64%     37%
+    all together               54%     53%     42%
+
+He looks fine for a playtest. Buzzsaw is still his hardest fight overall. He breaks very
+fast: in one fight Ironjaw put him down with 3 hits, less than 4 seconds in. That fits a
+glass cannon, but ask people if it is fun.
+
+
+==============================================================================
+4. NOT TESTED
+==============================================================================
+- Two real players: queue fights, invites and friendly fights.
+- Real internet lag: dodging, and the position check.
+- A real controller, fightstick, phone, tablet or console. I only used Studio's simulator.
+- Robux, and saving coins or controls between sessions.
+- The hit sounds. They have no ids yet, so they are silent.
+- The controls menu on an iPad, and its controller tab, after today's changes.
+- How the game feels to a real person, and long sessions.
+
+
+==============================================================================
+5. CHECK BEFORE PLAYTEST 1
+==============================================================================
+  [ ] Play one full fight with two real players. Dodge in it, and knock someone down.
+  [ ] Try a real controller: menus, punches, low block, getting up, D-pad dash.
+  [ ] Try a real phone. Can you read everything?
+  [ ] Upload the hit sounds and add their ids, or tell testers the game has no grunts yet.
+  [ ] Publish, turn on data stores, and check that coins and controls are still there after
+      you leave and come back.
+  [ ] Connect Rojo before you publish. Bloxing.rbxl is older than the code.
+
+ASK THE TESTERS
+  - Were you ever pulled back to an old spot?
+  - Did a punch ever look like it hit, but didn't?
+  - Is Matchstick fun, or does he break too fast?
+  - Did you understand what to do when your stamina was empty?

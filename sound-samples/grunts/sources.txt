@@ -1,0 +1,168 @@
+BLOXING HIT SOUNDS: WHERE THEY COME FROM
+Downloaded and licences read on 2026-12-26.
+
+All 20 sounds are real recordings found on OpenGameArt.org. None are from Roblox, none were generated.
+Every one is CC0 (public domain): commercial use and re-uploading are allowed. No credit is required.
+Changes we made: cut to one sound, trimmed silence, mixed to mono, removed low rumble, evened out the loudness.
+Nothing has been uploaded to Roblox or added to the game.
+Licence text: https://creativecommons.org/publicdomain/zero/1.0/
+
+light-A.wav  (0.20 s)
+  Author:   qubodup
+  Page:     15 vocal male strain/hurt/pain/jump sounds
+            https://opengameart.org/content/15-vocal-male-strainhurtpainjump-sounds
+  Original: slightscreams.7z: slightscream-03.flac
+  Licence:  CC0 (page: "Available under CC0 starting 2024-08-30")
+  Credit:   none required
+
+light-B.wav  (0.30 s)
+  Author:   HaelDB
+  Page:     Male Grunt/Yelling sounds
+            https://opengameart.org/content/male-gruntyelling-sounds
+  Original: yelling sounds.zip: 1yell1.wav
+  Licence:  CC0 (page offers "OGA-BY 3.0" or "CC0"; we use CC0)
+  Credit:   none required
+
+light-C.wav  (0.28 s)
+  Author:   HaelDB
+  Page:     Male Grunt/Yelling sounds
+            https://opengameart.org/content/male-gruntyelling-sounds
+  Original: yelling sounds.zip: 3yell3.wav
+  Licence:  CC0 (page offers "OGA-BY 3.0" or "CC0"; we use CC0)
+  Credit:   none required
+
+light-D.wav  (0.22 s)
+  Author:   cicifyre
+  Page:     Female RPG Voice Starter Pack
+            https://opengameart.org/content/female-rpg-voice-starter-pack
+  Original: RPG Voice Starter Pack.zip: Type 3/damaged1.wav
+  Licence:  CC0 (page: "Credit appreciated, but not required")
+  Credit:   none required
+
+light-E.wav  (0.27 s)
+  Author:   cicifyre
+  Page:     Female RPG Voice Starter Pack
+            https://opengameart.org/content/female-rpg-voice-starter-pack
+  Original: RPG Voice Starter Pack.zip: Type 2/damaged2.wav
+  Licence:  CC0 (page: "Credit appreciated, but not required")
+  Credit:   none required
+
+heavy-A.wav  (0.41 s)
+  Author:   qubodup
+  Page:     15 vocal male strain/hurt/pain/jump sounds
+            https://opengameart.org/content/15-vocal-male-strainhurtpainjump-sounds
+  Original: slightscreams.7z: slightscream-05.flac
+  Licence:  CC0 (page: "Available under CC0 starting 2024-08-30")
+  Credit:   none required
+
+heavy-B.wav  (0.47 s)
+  Author:   HaelDB
+  Page:     Male Grunt/Yelling sounds
+            https://opengameart.org/content/male-gruntyelling-sounds
+  Original: yelling sounds.zip: yell12.wav
+  Licence:  CC0 (page offers "OGA-BY 3.0" or "CC0"; we use CC0)
+  Credit:   none required
+
+heavy-C.wav  (0.40 s)
+  Author:   HaelDB
+  Page:     Male Grunt/Yelling sounds
+            https://opengameart.org/content/male-gruntyelling-sounds
+  Original: yelling sounds.zip: 1yell7.wav
+  Licence:  CC0 (page offers "OGA-BY 3.0" or "CC0"; we use CC0)
+  Credit:   none required
+
+heavy-D.wav  (0.38 s)
+  Author:   thebardofblasphemy
+  Page:     grunts of male death and pain
+            https://opengameart.org/content/grunts-male-death-and-pain
+  Original: death pain grunts.wav (sound number 3 in that recording)
+  Licence:  CC0
+  Credit:   none required
+
+heavy-E.wav  (0.57 s)
+  Author:   Nocturnal_Vanguard (AuraVoice)
+  Page:     Female Hurt Grunts & Groans
+            https://opengameart.org/content/female-hurt-grunts-groans
+  Original: female_hurt_grunts_groans_1.ogg (sound number 2 in that recording)
+  Licence:  CC0 (page: "use however you like! No credit required")
+  Credit:   none required
+
+body-A.wav  (0.28 s)
+  Author:   qubodup
+  Page:     15 vocal male strain/hurt/pain/jump sounds
+            https://opengameart.org/content/15-vocal-male-strainhurtpainjump-sounds
+  Original: slightscreams.7z: slightscream-13.flac
+  Licence:  CC0 (page: "Available under CC0 starting 2024-08-30")
+  Credit:   none required
+
+body-B.wav  (0.34 s)
+  Author:   HaelDB
+  Page:     Male Grunt/Yelling sounds
+            https://opengameart.org/content/male-gruntyelling-sounds
+  Original: yelling sounds.zip: 3grunt5.wav
+  Licence:  CC0 (page offers "OGA-BY 3.0" or "CC0"; we use CC0)
+  Credit:   none required
+
+body-C.wav  (0.34 s)
+  Author:   EZduzziteh
+  Page:     Hurt Sound Effects
+            https://opengameart.org/content/hurt-sound-effects
+  Original: hurt_05.mp3
+  Licence:  CC0
+  Credit:   none required
+
+body-D.wav  (0.30 s)
+  Author:   cicifyre
+  Page:     Female RPG Voice Starter Pack
+            https://opengameart.org/content/female-rpg-voice-starter-pack
+  Original: RPG Voice Starter Pack.zip: Type 3/damaged3.wav
+  Licence:  CC0 (page: "Credit appreciated, but not required")
+  Credit:   none required
+
+body-E.wav  (0.23 s)
+  Author:   cicifyre
+  Page:     Female RPG Voice Starter Pack
+            https://opengameart.org/content/female-rpg-voice-starter-pack
+  Original: RPG Voice Starter Pack.zip: Type 2/damaged1.wav
+  Licence:  CC0 (page: "Credit appreciated, but not required")
+  Credit:   none required
+
+knockdown-A.wav  (0.59 s)
+  Author:   HaelDB
+  Page:     Male Grunt/Yelling sounds
+            https://opengameart.org/content/male-gruntyelling-sounds
+  Original: yelling sounds.zip: 2yell9.wav
+  Licence:  CC0 (page offers "OGA-BY 3.0" or "CC0"; we use CC0)
+  Credit:   none required
+
+knockdown-B.wav  (0.71 s)
+  Author:   HaelDB
+  Page:     Male Grunt/Yelling sounds
+            https://opengameart.org/content/male-gruntyelling-sounds
+  Original: yelling sounds.zip: yell3.wav
+  Licence:  CC0 (page offers "OGA-BY 3.0" or "CC0"; we use CC0)
+  Credit:   none required
+
+knockdown-C.wav  (0.64 s)
+  Author:   HaelDB
+  Page:     Male Grunt/Yelling sounds
+            https://opengameart.org/content/male-gruntyelling-sounds
+  Original: yelling sounds.zip: 3yell5.wav
+  Licence:  CC0 (page offers "OGA-BY 3.0" or "CC0"; we use CC0)
+  Credit:   none required
+
+knockdown-D.wav  (0.87 s)
+  Author:   thebardofblasphemy
+  Page:     grunts of male death and pain
+            https://opengameart.org/content/grunts-male-death-and-pain
+  Original: death pain grunts.wav (sound number 10 in that recording)
+  Licence:  CC0
+  Credit:   none required
+
+knockdown-E.wav  (0.71 s)
+  Author:   Nocturnal_Vanguard (AuraVoice)
+  Page:     Female Hurt Grunts & Groans
+            https://opengameart.org/content/female-hurt-grunts-groans
+  Original: female_hurt_grunts_groans_1.ogg (sound number 6 in that recording)
+  Licence:  CC0 (page: "use however you like! No credit required")
+  Credit:   none required
